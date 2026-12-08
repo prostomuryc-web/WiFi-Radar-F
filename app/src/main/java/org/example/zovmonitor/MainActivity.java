@@ -12,12 +12,18 @@ import android.bluetooth.le.ScanSettings;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.speech.tts.TextToSpeech;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -33,8 +39,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Test-only BLE advertisement logger.
- * No drone or alarm detection is implemented.
+ * Experimental ZOV H231 BLE advertisement logger with candidate-alert decoding.
+ * Only one sample of the candidate status code has been observed.
+ * Not a verified life-safety or drone warning system.
  */
 public class MainActivity extends Activity {
     private static final String DEFAULT_DEVICE = "48:CA:43:BB:68:06";
@@ -46,6 +53,16 @@ public class MainActivity extends Activity {
     private EditText macField;
     private TextView status, details, recent;
     private Button startBtn;
+    private CheckBox soundCheck;
+    private TextView alarmInfo;
+    private TextToSpeech tts;
+    private boolean ttsReady;
+    private ToneGenerator tone;
+    private Vibrator vibrator;
+    private boolean previousCandidate;
+    private int candidateCount = 0;
+    private String latestDecoded = "—";
+    private String latestAlarmState = "Нет данных";
     private final StringBuilder log = new StringBuilder();
     private byte[] lastPacket;
     private int count = 0, changes = 0;
@@ -72,6 +89,43 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         setupUi();
+        initAudio();
+    }
+
+    private void initAudio() {
+        vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+        try {
+            tone = new ToneGenerator(AudioManager.STREAM_ALARM, 100);
+        } catch (RuntimeException ignored) {
+            tone = null;
+        }
+        try {
+            tts = new TextToSpeech(this, code -> {
+                if (code == TextToSpeech.SUCCESS && tts != null) {
+                    int result = tts.setLanguage(new Locale("ru", "RU"));
+                    ttsReady = result != TextToSpeech.LANG_MISSING_DATA &&
+                        result != TextToSpeech.LANG_NOT_SUPPORTED;
+                }
+            });
+        } catch (RuntimeException ignored) {
+            ttsReady = false;
+        }
+    }
+
+    private void playWarning() {
+        try {
+            if (tone != null) tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1800);
+        } catch (RuntimeException ignored) {}
+        try {
+            if (vibrator != null && vibrator.hasVibrator()) {
+                vibrator.vibrate(VibrationEffect.createWaveform(
+                    new long[]{0, 250, 140, 250, 140, 350}, -1));
+            }
+        } catch (RuntimeException ignored) {}
+        if (ttsReady && tts != null) {
+            tts.speak("Внимание! Возможный сигнал БПЛА!",
+                TextToSpeech.QUEUE_FLUSH, null, "zov-candidate-alert");
+        }
     }
 
     private void setupUi() {
@@ -80,13 +134,13 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(244,247,250));
         root.setPadding(dp(18), dp(18), dp(18), dp(14));
         TextView heading = new TextView(this);
-        heading.setText("ZOV Monitor — BLE тест");
+        heading.setText("ZOV Monitor — BLE v0.2");
         heading.setTextSize(22);
         heading.setTextColor(Color.rgb(23,39,58));
         heading.setTypeface(null, 1);
         root.addView(heading);
         TextView subtitle = new TextView(this);
-        subtitle.setText("Регистрирует пакеты Bluetooth. НЕ распознаёт БПЛА и тревоги. Не используйте как средство предупреждения.");
+        subtitle.setText("ЭКСПЕРИМЕНТ: код 0200 + DIG в пакете может означать срабатывание. Возможны пропуски и ложные тревоги. Запись только при открытом приложении. Не используйте для защиты.");
         subtitle.setTextColor(Color.rgb(88,97,108));
         subtitle.setPadding(0, dp(8), 0, dp(16));
         root.addView(subtitle);
@@ -102,6 +156,14 @@ public class MainActivity extends Activity {
         startBtn.setText("Начать запись");
         startBtn.setOnClickListener(v -> { if (scanning) stopScan(); else startScan(); });
         root.addView(startBtn);
+        soundCheck = new CheckBox(this);
+        soundCheck.setText("Звуковая тревога (эксперимент, по умолчанию выкл.)");
+        soundCheck.setChecked(false);
+        root.addView(soundCheck);
+        Button trySoundBtn = new Button(this);
+        trySoundBtn.setText("Проверить звук и вибрацию");
+        trySoundBtn.setOnClickListener(v -> playWarning());
+        root.addView(trySoundBtn);
         Button saveBtn = new Button(this);
         saveBtn.setText("Сохранить полный журнал (.txt)");
         saveBtn.setOnClickListener(v -> exportLog());
@@ -110,6 +172,8 @@ public class MainActivity extends Activity {
         clearBtn.setText("Очистить журнал");
         clearBtn.setOnClickListener(v -> {
             log.setLength(0); count = 0; changes = 0; lastPacket = null;
+            previousCandidate = false; candidateCount = 0;
+            latestDecoded = "—"; latestAlarmState = "Нет данных";
             latestLine = "Пакетов пока нет."; render();
         });
         root.addView(clearBtn);
@@ -119,6 +183,11 @@ public class MainActivity extends Activity {
         status.setTextColor(Color.rgb(20,80,115));
         status.setPadding(0, dp(12), 0, dp(12));
         root.addView(status);
+        alarmInfo = new TextView(this);
+        alarmInfo.setTextSize(20);
+        alarmInfo.setTypeface(null, 1);
+        alarmInfo.setPadding(0, dp(8), 0, dp(12));
+        root.addView(alarmInfo);
         details = new TextView(this);
         details.setTextColor(Color.DKGRAY);
         root.addView(details);
@@ -198,14 +267,68 @@ public class MainActivity extends Activity {
         if (changed) changes++;
         lastPacket = Arrays.copyOf(raw, raw.length);
         count++;
+        Packet packet = decodeAdvertisement(raw);
+        if (packet != null) {
+            latestDecoded = packet.message;
+            if (packet.candidate && !previousCandidate) {
+                candidateCount++;
+                if (soundCheck != null && soundCheck.isChecked()) playWarning();
+            }
+            previousCandidate = packet.candidate;
+            latestAlarmState = packet.candidate
+                ? "ВОЗМОЖНОЕ СРАБАТЫВАНИЕ (не подтверждено)"
+                : packet.normal ? "Обычный пакет" : "Неизвестный статус";
+        }
         String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT).format(new Date());
         latestLine = stamp + " | RSSI " + r.getRssi() + " dBm | " + toHex(raw)
+            + (packet == null ? "" : " | status=" + packet.status
+                + " text=" + packet.message + (packet.candidate ? " | ВОЗМОЖНОЕ СРАБАТЫВАНИЕ" : ""))
             + (changed ? " | ИЗМЕНЕНИЕ ПАКЕТА" : "");
         log.append(latestLine).append('\n');
         long now = SystemClock.elapsedRealtime();
         if (now - lastRender > 500) {
             lastRender = now;
             render();
+        }
+    }
+
+    /** Parse standard BLE AD structures; ignore trailing zero padding from ScanRecord. */
+    private static Packet decodeAdvertisement(byte[] raw) {
+        int p = 0;
+        while (p < raw.length) {
+            int length = raw[p] & 0xFF;
+            if (length == 0 || p + 1 + length > raw.length) break;
+            int type = raw[p + 1] & 0xFF;
+            if (type == 0xFF && length >= 5
+                && (raw[p + 2] & 0xFF) == 0xA2
+                && (raw[p + 3] & 0xFF) == 0x31) {
+                int statusA = raw[p + 4] & 0xFF;
+                int statusB = raw[p + 5] & 0xFF;
+                int textStart = p + 6;
+                int textEnd = p + 1 + length;
+                while (textEnd > textStart && raw[textEnd - 1] == 0) textEnd--;
+                String msg = new String(raw, textStart, textEnd - textStart,
+                    StandardCharsets.US_ASCII).trim();
+                boolean normal = statusA == 0x00 && statusB == 0x00;
+                boolean candidate = statusA == 0x02 && statusB == 0x00
+                    && msg.startsWith("DIG ");
+                return new Packet(String.format(Locale.ROOT, "%02X%02X",
+                    statusA, statusB), msg, normal, candidate);
+            }
+            p += 1 + length;
+        }
+        return null;
+    }
+
+    private static class Packet {
+        final String status;
+        final String message;
+        final boolean normal, candidate;
+        Packet(String status, String message, boolean normal, boolean candidate) {
+            this.status = status;
+            this.message = message;
+            this.normal = normal;
+            this.candidate = candidate;
         }
     }
 
@@ -220,8 +343,15 @@ public class MainActivity extends Activity {
 
     private void render() {
         if (details == null) return;
+        if (alarmInfo != null) {
+            alarmInfo.setText("Последний пакет: " + latestAlarmState);
+            alarmInfo.setTextColor(previousCandidate
+                ? Color.rgb(190, 22, 38) : Color.rgb(20, 91, 62));
+        }
         details.setText("Пакетов: " + count + " | Изменений RAW: " + changes
-            + "\nИзменение данных НЕ означает тревогу.");
+            + " | Возможных срабатываний: " + candidateCount
+            + "\nРасшифровано: " + latestDecoded
+            + "\nЭто тест по двум образцам, не надёжная система оповещения.");
         recent.setText("Последний пакет:\n" + latestLine);
     }
 
@@ -255,7 +385,7 @@ public class MainActivity extends Activity {
             if (uri == null) return;
             try (OutputStream stream = getContentResolver().openOutputStream(uri)) {
                 if (stream == null) throw new Exception("Не удалось открыть файл");
-                String header = "ZOV Monitor BLE test log. RAW advertising packets, no alarm decoding.\n"
+                String header = "ZOV Monitor v0.2 experimental candidate-alert decoding (not verified).\n"
                     + "MAC: " + macField.getText().toString().trim() + "\n"
                     + "Packets: " + count + "\n\n";
                 stream.write(header.getBytes(StandardCharsets.UTF_8));
@@ -278,5 +408,14 @@ public class MainActivity extends Activity {
     @Override protected void onStop() {
         super.onStop();
         if (scanning) stopScan();
+    }
+
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+        }
+        if (tone != null) tone.release();
     }
 }
