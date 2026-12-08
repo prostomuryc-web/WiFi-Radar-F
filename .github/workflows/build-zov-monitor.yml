@@ -27,6 +27,11 @@ jobs:
           mkdir -p build/voicetest
           javac -encoding UTF-8 -d build/voicetest app/src/main/java/org/example/zovmonitor/SpeechAlertFormatter.java tests/SpeechAlertFormatterSelfTest.java
           java -cp build/voicetest SpeechAlertFormatterSelfTest
+      - name: Test per-frequency signal escalation
+        run: |
+          mkdir -p build/escalationtest
+          javac -encoding UTF-8 -d build/escalationtest app/src/main/java/org/example/zovmonitor/SignalEscalation.java tests/SignalEscalationSelfTest.java
+          java -cp build/escalationtest SignalEscalationSelfTest
       - name: Install Android SDK 35
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
@@ -40,6 +45,6 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: zov-monitor-v08-apk
+          name: zov-monitor-v09-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

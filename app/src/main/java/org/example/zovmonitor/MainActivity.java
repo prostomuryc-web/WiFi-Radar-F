@@ -102,7 +102,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         root.addView(text("ZOV Monitor", 27, INK, true));
-        TextView subtitle = text("H231 · Bluetooth v0.8", 14, BLUE, true);
+        TextView subtitle = text("H231 · Bluetooth v0.9", 14, BLUE, true);
         subtitle.setPadding(0, 0, 0, dp(10));
         root.addView(subtitle);
 
@@ -192,6 +192,11 @@ public class MainActivity extends Activity {
             if (!isRendering) ZovMonitorService.setAudio(this, checked);
         });
         root.addView(audioCheck);
+        TextView riseHint = text("Голос при усилении той же частоты на +5 уровней. " +
+                "От уровня 20 — отдельное предупреждение о высоком сигнале. " +
+                "Числа берутся из экспериментальной расшифровки ZOV.", 12, MUTED, false);
+        riseHint.setPadding(0, 0, 0, dp(7));
+        root.addView(riseHint);
 
         Button muteButton = new Button(this);
         muteButton.setText("ВЫКЛЮЧИТЬ ГОЛОС И ВИБРАЦИЮ");
@@ -425,7 +430,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.setType("text/plain");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v08-" +
+        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v09-" +
             System.currentTimeMillis() + ".txt");
         startActivityForResult(intent, REQUEST_EXPORT);
     }
