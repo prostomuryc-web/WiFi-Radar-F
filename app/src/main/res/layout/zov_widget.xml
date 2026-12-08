@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/zov_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:paddingLeft="13dp"
+    android:paddingRight="13dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="10dp"
+    android:background="@drawable/zov_widget_background">
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="ZOV MONITOR · 5 СИГНАЛОВ"
+        android:textColor="#FFFFFF"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:singleLine="true" />
+    <TextView
+        android:id="@+id/zov_widget_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Мониторинг не запущен"
+        android:textColor="#AFC9D8"
+        android:textSize="11sp"
+        android:layout_marginBottom="7dp"
+        android:singleLine="true"
+        android:ellipsize="end" />
+    <TextView android:id="@+id/zov_widget_row1" style="@style/ZovWidgetRow" />
+    <TextView android:id="@+id/zov_widget_row2" style="@style/ZovWidgetRow" />
+    <TextView android:id="@+id/zov_widget_row3" style="@style/ZovWidgetRow" />
+    <TextView android:id="@+id/zov_widget_row4" style="@style/ZovWidgetRow" />
+    <TextView android:id="@+id/zov_widget_row5" style="@style/ZovWidgetRow" />
+    <TextView
+        android:id="@+id/zov_widget_no_data"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Запусти мониторинг ZOV"
+        android:textSize="13sp"
+        android:textColor="#C4D5DF" />
+    <TextView
+        android:id="@+id/zov_widget_footer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:textColor="#98AEC0"
+        android:textSize="10sp"
+        android:singleLine="true"
+        android:ellipsize="end" />
+</LinearLayout>
