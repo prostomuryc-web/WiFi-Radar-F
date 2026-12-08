@@ -1,34 +1,24 @@
-# WiFi Radar F
+# ZOV Monitor — BLE diagnostic Android app
 
-Android-приложение для обнаружения новых Wi‑Fi сетей рядом с телефоном.
+**This is a diagnostic BLE advertising packet recorder, not a drone or threat detector.**
+It cannot identify alarm signals until the BLE protocol of the ZOV H231 is verified.
 
-## Возможности
-- Сканирование только средствами телефона (без внешнего оборудования).
-- Список SSID, BSSID, RSSI и частоты найденных сетей.
-- Звуковой сигнал, вибрация и голосовое предупреждение о новой сети.
-- Отдельное предупреждение о названиях, *похожих* на названия Wi‑Fi устройств/дронов.
-- Проверяемые образцы SSID: `TELLO-`, `BebopDrone`, `ardrone2`. Пользователь может редактировать список ключевых слов.
-- Первый полный скан задаёт базовый список сетей; последующие новые сети вызывают тревогу. Совпадения по шаблонам вызывают предупреждение даже при первом сканировании.
-- Приложение работает в активном окне; фонового сканирования нет.
+- Works on Android 12–16 (minSdk 31).
+- Scans BLE advertisements without GATT connect.
+- Defaults to 48:CA:43:BB:68:06 (editable).
+- Shows packet counts, RSSI, hexadecimal advertisement data and changes.
+- Exports entire received packets log to a local TXT file.
+- Scans only while the app screen is visible. There is no background protection or siren.
 
-**Важно:** SSID не доказывает присутствие БПЛА или FPV. Многие FPV-системы вообще не передают стандартные Wi‑Fi сети. Не используйте приложение как систему безопасности или гарантию обнаружения. Частота сканирования и доступность результатов зависят от Android и производителя телефона.
+## APK through GitHub Actions
+In GitHub open **Actions** > **Build ZOV Monitor APK**. A push to the
+`zov-monitor-apk-build` branch should start the workflow automatically.
+After success, open the run's **Artifacts** and download
+`zov-monitor-ble-test-apk`. Extract the ZIP and install app-debug.apk.
 
-## Установка APK
-Откройте вкладку **Actions → Build Android APK → успешная сборка → Artifacts → WiFi-Radar-F-APK**, скачайте ZIP и извлеките `app-debug.apk` для установки на телефон. Возможно, потребуется разрешить установку приложений из этого источника.
+## Test
+Turn on BLE in ZOV H231, give Android Nearby devices permission,
+and press 'Начать запись'. Log a normal safe test, then export TXT.
+Do not rely on the app for safety-critical warnings.
 
-## Сборка вручную
-Требуются Android SDK 35, JDK 17, Gradle 8.10.2:
-
-```bash
-gradle :app:assembleDebug
-```
-
-APK: `app/build/outputs/apk/debug/app-debug.apk`.
-
-## Разрешения
-Требуются доступ к местоположению (Android требует его для списка Wi-Fi точек), доступ к Wi-Fi устройствам поблизости (Android 13+), и включённая служба геолокации устройства. Данные не отправляются на сервер, сетевых запросов приложение не делает.
-
-## Источники
-- Android Wi-Fi scan: https://developer.android.com/develop/connectivity/wifi/wifi-scan
-- Tello SSID: https://edu.dji.com/hub/docs?beforeLang=en&uuid=6ce2d26c-8484-43e9-8fb9-3e9c4e2521a3
-- Parrot AR.Drone 2.0: https://www.manualslib.com/manual/1515592/Parrot-Ar-Drone-2-0.html?page=20
+The exact BLE alarm protocol is not known or implemented.
