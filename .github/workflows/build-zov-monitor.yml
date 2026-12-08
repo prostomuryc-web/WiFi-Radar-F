@@ -22,6 +22,11 @@ jobs:
           mkdir -p build/bletest
           javac -encoding UTF-8 -d build/bletest app/src/main/java/org/example/zovmonitor/BlePacketParser.java tests/BlePacketParserSelfTest.java
           java -cp build/bletest BlePacketParserSelfTest
+      - name: Test Russian voice alert formatting
+        run: |
+          mkdir -p build/voicetest
+          javac -encoding UTF-8 -d build/voicetest app/src/main/java/org/example/zovmonitor/SpeechAlertFormatter.java tests/SpeechAlertFormatterSelfTest.java
+          java -cp build/voicetest SpeechAlertFormatterSelfTest
       - name: Install Android SDK 35
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
@@ -35,6 +40,6 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: zov-monitor-v06-apk
+          name: zov-monitor-v07-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
