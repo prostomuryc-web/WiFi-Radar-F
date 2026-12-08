@@ -63,7 +63,9 @@ public final class BlePacketParser {
                             int frequency = Integer.parseInt(parts[1]);
                             if (frequency > 0 && frequency <= 20000) {
                                 String extra = parts[2];
-                                int level = extra.length() >= 3
+                                // Only the three-digit form is observed; do not guess
+                                // the encoding for levels 10–31.
+                                int level = extra.length() == 3
                                     ? Character.digit(extra.charAt(0), 10) : -1;
                                 return new Packet(status, msg, parts[0],
                                     isDig ? "DJI" : "FPV", frequency, extra, level,

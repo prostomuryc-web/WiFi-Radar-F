@@ -26,6 +26,16 @@ public class BlePacketParserSelfTest {
         BlePacketParser.Packet dig2=BlePacketParser.parse(hex(
             "02010611FFA23102004449472035383030203833310000000000"));
         ensure(dig2!=null && dig2.frequencyMhz==5800, "multiple DJI freq");
+        // Previously observed level 5 pattern: FPV 3240 527.
+        BlePacketParser.Packet level5=BlePacketParser.parse(hex(
+            "02010611FFA2310100465056203332343020353237000000000000"));
+        ensure(level5!=null && level5.candidate
+            && level5.tentativeLevel==5, "tentative level 5");
+        // Unknown encoding of future multi-digit (10–31) levels stays UNKNOWN.
+        BlePacketParser.Packet unknown=BlePacketParser.parse(hex(
+            "02010612FFA2310100465056203332343020313233340000000000"));
+        ensure(unknown!=null && unknown.candidate
+            && unknown.tentativeLevel==-1, "do not invent levels above 9");
         ensure(BlePacketParser.parse(hex("020106"))==null,"no vendor");
         ensure(BlePacketParser.parse(hex("02010611FFA2310200444947"))==null,
             "truncated");

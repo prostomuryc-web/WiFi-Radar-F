@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.content.res.ColorStateList;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -21,6 +22,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -33,7 +35,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
-/** Foreground UI of ZOV Monitor v0.4. BLE is owned by a user-started service. */
+/** Foreground UI of ZOV Monitor v0.5. BLE is owned by a user-started service. */
 public class MainActivity extends Activity {
     private static final int REQUEST_PERMISSIONS = 100;
     private static final int REQUEST_EXPORT = 101;
@@ -44,7 +46,8 @@ public class MainActivity extends Activity {
     private static final int BG = Color.rgb(244, 247, 251);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private EditText macField;
-    private TextView statusView, statsView, eventView, packetView, detectionView;
+    private TextView statusView, statsView, eventView, packetView;
+    private LinearLayout detectionContainer;
     private Button startBtn;
     private CheckBox audioCheck;
     private boolean isRendering;
@@ -95,13 +98,14 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         root.addView(text("ZOV Monitor", 27, INK, true));
-        TextView subtitle = text("H231 · Bluetooth v0.4", 14, BLUE, true);
+        TextView subtitle = text("H231 · Bluetooth v0.5", 14, BLUE, true);
         subtitle.setPadding(0, 0, 0, dp(10));
         root.addView(subtitle);
 
         TextView disclaimer = text(
             "Экспериментальное отображение BLE-сообщений. DJI — подпись для кода DIG. "
-            + "Уровень сигнала предполагаемый. Сканирование в фоне зависит от Android и энергосбережения.",
+            + "Шкала 0–31 подтверждена производителем, но BLE-расшифровка уровня пока предварительная. "
+            + "Фоновый Bluetooth зависит от Android и энергосбережения.",
             13, MUTED, false);
         disclaimer.setPadding(0, 0, 0, dp(12));
         root.addView(disclaimer);
@@ -131,10 +135,9 @@ public class MainActivity extends Activity {
         title.setPadding(0, 0, 0, dp(7));
         root.addView(title);
 
-        detectionView = text("Данных ещё нет", 16, INK, false);
-        detectionView.setPadding(dp(14), dp(12), dp(14), dp(12));
-        detectionView.setBackground(background(Color.WHITE));
-        root.addView(detectionView);
+        detectionContainer = new LinearLayout(this);
+        detectionContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(detectionContainer);
 
         audioCheck = new CheckBox(this);
         audioCheck.setText("Голос и вибрация при новом сигнале (эксперимент)");
@@ -268,32 +271,7 @@ public class MainActivity extends Activity {
         statusView.setText(status);
         statusView.setTextColor(snapshot.scanning ? Color.rgb(22, 111, 75) : BLUE);
 
-        StringBuilder s = new StringBuilder();
-        long now = SystemClock.elapsedRealtime();
-        int shown = 0;
-        for (ZovMonitorService.Detection detection : snapshot.detections) {
-            if (shown++ >= 24) break;
-            long ageSeconds = Math.max(0, (now - detection.lastElapsed) / 1000L);
-            boolean fresh = snapshot.running && ageSeconds <= 30;
-            s.append(fresh ? "● " : "○ ");
-            s.append(detection.displayKind).append("  ·  ")
-                .append(detection.frequencyMhz).append(" МГц\n");
-            if (detection.tentativeLevel >= 0) {
-                s.append("Вероятный уровень: ")
-                    .append(detection.tentativeLevel).append(" (?)   ");
-            }
-            s.append(fresh ? "Недавний пакет" : "Устаревшие данные");
-            s.append(" · ").append(new SimpleDateFormat(
-                "HH:mm:ss", Locale.ROOT).format(new Date(detection.lastTime)));
-            s.append("\n");
-            s.append("BLE: ").append(detection.rawKind).append(" ")
-                .append(detection.frequencyMhz).append(" ")
-                .append(detection.extra)
-                .append(" · пакетов ").append(detection.packets)
-                .append("\n\n");
-        }
-        detectionView.setText(s.length() == 0 ? "Нет обнаружений в журнале" :
-            s.toString().trim());
+        renderDetectionCards(snapshot, SystemClock.elapsedRealtime());
 
         statsView.setText("Получено пакетов: " + snapshot.packets
             + " · Изменений: " + snapshot.changes
@@ -315,6 +293,76 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Separate calibrated-display-range and unverified BLE value decoding. */
+    private void renderDetectionCards(ZovMonitorService.Snapshot snapshot, long now) {
+        detectionContainer.removeAllViews();
+        if (snapshot.detections.isEmpty()) {
+            TextView empty = text("Нет обнаружений в журнале", 15, MUTED, false);
+            empty.setBackground(background(Color.WHITE));
+            empty.setPadding(dp(14), dp(16), dp(14), dp(16));
+            detectionContainer.addView(empty);
+            return;
+        }
+        int shown = 0;
+        for (ZovMonitorService.Detection detection : snapshot.detections) {
+            if (shown++ >= 24) break;
+            long secondsAgo = Math.max(0, (now - detection.lastElapsed) / 1000L);
+            boolean fresh = snapshot.running && secondsAgo <= 30;
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(16), dp(14), dp(16), dp(14));
+            card.setBackground(background(Color.WHITE));
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+            cardParams.bottomMargin = dp(10);
+            detectionContainer.addView(card, cardParams);
+
+            TextView label = text(detection.displayKind
+                + "  ·  " + detection.frequencyMhz + " МГц", 21,
+                fresh ? RED : INK, true);
+            card.addView(label);
+
+            boolean tentative = detection.tentativeLevel >= 0
+                    && detection.tentativeLevel <= 31;
+            TextView level = text(tentative
+                    ? "Уровень ZOV (предположительно): "
+                        + detection.tentativeLevel + " / 31"
+                    : "Уровень ZOV: не расшифрован", 15, INK, true);
+            level.setPadding(0, dp(8), 0, dp(6));
+            card.addView(level);
+
+            ProgressBar bar = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(31);
+            bar.setProgress(tentative ? detection.tentativeLevel : 0);
+            bar.setProgressTintList(ColorStateList.valueOf(
+                fresh ? RED : BLUE));
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(
+                Color.rgb(223, 229, 234)));
+            LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(12));
+            card.addView(bar, barParams);
+
+            TextView legend = text("0                                  15                                  31",
+                11, MUTED, false);
+            legend.setPadding(0, dp(4), 0, dp(10));
+            card.addView(legend);
+
+            String timestamp = new SimpleDateFormat("HH:mm:ss", Locale.ROOT)
+                .format(new Date(detection.lastTime));
+            String status = fresh ? "Недавний пакет" : "Нет свежего пакета";
+            TextView details = text(status + " · Последний: " + timestamp
+                + "\nBLE: " + detection.rawKind + " "
+                + detection.frequencyMhz + " " + detection.extra
+                + " · получено " + detection.packets + " пакетов"
+                + "\nШкала прибора 0–31; формат передачи значений выше 9 пока неизвестен.",
+                12, MUTED, false);
+            card.addView(details);
+        }
+    }
+
     private void exportLog() {
         if (ZovMonitorService.logText().isEmpty()) {
             Toast.makeText(this, "Журнал пока пуст", Toast.LENGTH_SHORT).show();
@@ -323,7 +371,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.setType("text/plain");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v04-" +
+        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v05-" +
             System.currentTimeMillis() + ".txt");
         startActivityForResult(intent, REQUEST_EXPORT);
     }

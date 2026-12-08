@@ -384,7 +384,7 @@ public class ZovMonitorService extends Service {
             String event = stamp + "  " + packet.displayKind +
                 "  " + packet.frequencyMhz + " МГц" +
                 (packet.tentativeLevel >= 0 ?
-                    "  · вероятный уровень " + packet.tentativeLevel : "");
+                    "  · предп. уровень " + packet.tentativeLevel + "/31" : "");
             events.addFirst(event);
             while (events.size() > MAX_EVENTS) events.removeLast();
             showAlert(packet);
@@ -452,7 +452,7 @@ public class ZovMonitorService extends Service {
         String title = "ZOV: возможное обнаружение " + packet.displayKind;
         String text = packet.frequencyMhz + " МГц" +
                 (packet.tentativeLevel >= 0
-                    ? " · уровень ~" + packet.tentativeLevel + " (гипотеза)" : "");
+                    ? " · уровень " + packet.tentativeLevel + "/31 (предп.)" : "");
         Notification alert = new Notification.Builder(this, ALERT_CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle(title)
@@ -498,7 +498,7 @@ public class ZovMonitorService extends Service {
     private String getLogText() {
         synchronized (lock) {
             StringBuilder sb = new StringBuilder(
-                "ZOV Monitor v0.4. Experimental BLE data, not safety-critical.\n"
+                "ZOV Monitor v0.5. Experimental BLE data, not safety-critical.\n"
                 + "MAC: " + mac + "\n"
                 + "Packets received: " + packets + "\n"
                 + "Events: " + eventsCount + "\n"

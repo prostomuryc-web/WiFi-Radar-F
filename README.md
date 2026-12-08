@@ -1,26 +1,18 @@
-# ZOV Monitor v0.4 — experimental BLE receiver
+# ZOV Monitor v0.5 — экспериментальная шкала 0–31
 
-This app is a diagnostic display for ZOV H231 BLE advertisements, **not a validated drone detector or a reliable warning system**. BLE may miss packets even while the background service is running. It should not be used for safety-critical decision-making.
+**Диагностическое приложение, не сертифицированная система предупреждения.**
 
-## New in 0.4
-* The observed BLE text prefix "DIG" is displayed as "DJI" at the user's request. This is a **UI label mapping only**, not a verified official protocol definition. RAW logs preserve DIG.
-* Manufacturer ID A2 31; status 0200/DIG and 0100/FPV from observed logs.
-* Each type+frequency pair has its own entry, e.g. DIG:5834, DIG:5800, FPV:8160. An event triggers on first packet or after 30 seconds without packets from the **same pair**.
-* A digit from the additional field is displayed as **tentative detector level**: DIG 5745 827 → 8; FPV 8160 723 → 7. The correspondence is inferred from sample display photos and is not officially documented. Remaining digits remain uninterpreted. Bluetooth RSSI is not drone signal strength.
-* User-started Android foreground service using \`connectedDevice\` service type keeps BLE scans active when you leave the app or lock screen, while Android/OEM allows. Persistent notification with STOP button.
-* Separate high-priority public alert notifications are intended to be visible on a locked screen, if user permission and device lockscreen notification settings allow. Alert sound/TTS/vibration require opt-in; disabled initially.
-* Same package ID as earlier versions; background service stores last 5000 RAW packets and up to 75 events (all in memory; service termination or device reboot can lose data).
-* The app does not auto-run after reboot.
+Добавлена графическая шкала **0–31** на каждой карточке сочетания типа и частоты (DJI/DIG, FPV). Производитель aSel Labs подтверждает, что шкала прибора показывает относительный уровень 0–31, а **не расстояние** до объекта: https://t.me/s/asel_labs .
 
-## Setup on Xiaomi/Poco
-1. Give app **Nearby devices** and **Notifications** permission.
-2. Tap **НАЧАТЬ ФОНОВЫЙ МОНИТОРИНГ** while the app is visible. Check the persistent ZOV notification.
-3. In Phone Settings > Apps > ZOV Monitor > Battery, select **No restrictions** or the equivalent (wording varies). In Notifications, enable alerts and *Show on lock screen*.
-4. You can lock the screen. Android may still throttle scans or stop the service due to battery policies; do not assume guaranteed continuous monitoring.
-5. For test only, enable audio. Alert notifications are based on BLE candidate patterns and can be false.
+### Важное различие
+- **Диапазон шкалы 0–31 подтверждён производителем**.
+- **BLE-расшифровка ещё предварительная:** в наблюдавшихся трёхзначных полях `827`, `723`, `5xx` первая цифра совпадала с показаниями прибора (8, 7 и 5). Точное назначение двух последних цифр неизвестно.
+- Для полей другой длины уровень помечается **неизвестным**, чтобы не выдавать выдуманную интерпретацию значений от 10 до 31. Отображаемая полоса всё равно имеет полную шкалу 0–31.
+- RSSI Bluetooth — показатель связи телефона с детектором и **не является** уровнем обнаруженного радиосигнала.
 
-## Build
-GitHub Actions \`zov-monitor-apk-build\` produces \`zov-monitor-v04-apk\` including \`app-debug.apk\` after parser self-tests. If the debug signature changes between CI builds, uninstall the earlier build after exporting its log.
+В остальном сохранены возможности v0.4: отдельные записи для каждой частоты, фоновая BLE-служба, уведомления на экране блокировки при разрешении пользователя, экспериментальные голосовые предупреждения (по умолчанию выключены), экспорт журнала TXT и отображение DJI как подписи к сырому коду DIG.
 
-## Risks
-Only candidate BLE patterns have been reverse-engineered from a handful of samples. Neither the displayed aircraft classification nor level indicates independently verified drone type, distance, direction, or danger. Lock-screen visibility depends on Android permissions and Poco HyperOS settings.
+### Установка и тест
+Установи APK, выдай доступ к Bluetooth и уведомлениям, нажми **НАЧАТЬ ФОНОВЫЙ МОНИТОРИНГ**. Для проверки экрана блокировки разреши отображение уведомлений и, при необходимости, отключи ограничения батареи в HyperOS. Непрерывная работа в фоне **не гарантирована** и зависит от Android, Bluetooth и ПО производителя телефона.
+
+GitHub Actions в ветке `zov-monitor-apk-build` создаёт артефакт `zov-monitor-v05-apk`. При несовпадении отладочных подписей APK потребуется удалить предыдущую версию после экспорта журналов.
