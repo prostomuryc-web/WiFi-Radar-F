@@ -140,8 +140,7 @@ public class ZovMonitorService extends Service {
         long lastElapsed;
         long lastTime;
         int packets;
-        boolean previouslyQualified;
-        long lastAlertElapsed;
+        final SignalEscalation escalation = new SignalEscalation();
         Detection freeze() {
             return new Detection(rawKind, displayKind, frequencyMhz, extra,
                     tentativeLevel, lastElapsed, lastTime, packets);
@@ -276,7 +275,7 @@ public class ZovMonitorService extends Service {
                 if ("FPV".equals(kind)) active.fpvAlerts = enabled;
                 else active.djiAlerts = enabled;
                 for (MutableDetection d : active.detections.values())
-                    d.previouslyQualified = false;
+                    d.escalation.reset();
             }
         }
     }
@@ -291,7 +290,7 @@ public class ZovMonitorService extends Service {
             synchronized (active.lock) {
                 active.alertThreshold = value;
                 for (MutableDetection d : active.detections.values())
-                    d.previouslyQualified = false;
+                    d.escalation.reset();
             }
         }
     }
@@ -320,8 +319,13 @@ public class ZovMonitorService extends Service {
     }
 
     private void play(String text) {
+        play(text, false);
+    }
+
+    private void play(String text, boolean highPriority) {
         try {
-            if (tone != null) tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1500);
+            if (tone != null) tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD,
+                    highPriority ? 1800 : 800);
         } catch (RuntimeException ignored) {}
         try {
             if (vibrator != null && vibrator.hasVibrator()) {
@@ -330,7 +334,8 @@ public class ZovMonitorService extends Service {
             }
         } catch (RuntimeException ignored) {}
         if (ttsReady && tts != null) {
-            tts.speak(text, TextToSpeech.QUEUE_ADD, null,
+            tts.speak(text, highPriority ? TextToSpeech.QUEUE_FLUSH :
+                    TextToSpeech.QUEUE_ADD, null,
                 "zov-" + SystemClock.elapsedRealtime());
         }
     }
@@ -427,14 +432,11 @@ public class ZovMonitorService extends Service {
         }
         boolean categoryEnabled = "FPV".equals(packet.displayKind)
                 ? fpvAlerts : djiAlerts;
-        // Never substitute Bluetooth RSSI for a detector level. Unknown BLE level
-        // is not eligible. For now the known encoding only yields 0..9.
-        boolean qualifies = categoryEnabled && packet.tentativeLevel >= alertThreshold
-                && packet.tentativeLevel <= 31;
-        boolean rising = qualifies && !existing.previouslyQualified;
-        boolean cooldownExpired = existing.lastAlertElapsed == 0
-                || now - existing.lastAlertElapsed >= 12000L;
-        existing.previouslyQualified = qualifies;
+        // Track the tentative ZOV level (not the phone's Bluetooth RSSI) in a
+        // separate episode for each kind+frequency. Do not speak on every packet.
+        SignalEscalation.Decision decision = existing.escalation.observe(
+                packet.tentativeLevel, alertThreshold, categoryEnabled, now, newEvent);
+
         existing.extra = packet.extra;
         existing.tentativeLevel = packet.tentativeLevel;
         existing.lastElapsed = now;
@@ -449,16 +451,35 @@ public class ZovMonitorService extends Service {
             events.addFirst(event);
             while (events.size() > MAX_EVENTS) events.removeLast();
         }
-        // Alert at threshold crossing or at a new episode; suppress packet repeats.
-        if (qualifies && ((newEvent && cooldownExpired) || (rising && cooldownExpired))) {
-            existing.lastAlertElapsed = now;
-            showAlert(packet);
-            packetLines.addLast("ALERT level>=" + alertThreshold + "/31 | "
-                    + stamp + " | " + packet.text);
+
+        if (decision != SignalEscalation.Decision.NONE) {
+            boolean high = decision == SignalEscalation.Decision.HIGH;
+            if (decision != SignalEscalation.Decision.FIRST || !newEvent) {
+                String note = high ? "ВЫСОКИЙ УРОВЕНЬ" :
+                    decision == SignalEscalation.Decision.RISING
+                        ? "сигнал усилился" : "достигнут порог";
+                events.addFirst(stamp + "  " + packet.displayKind + "  " +
+                    packet.frequencyMhz + " МГц · " + note +
+                    " · уровень " + packet.tentativeLevel);
+            }
+            while (events.size() > MAX_EVENTS) events.removeLast();
+
+            showAlert(packet, decision);
+            packetLines.addLast("ALERT " + decision.name() +
+                    " threshold=" + alertThreshold + "/31 | " +
+                    stamp + " | " + packet.text);
             while (packetLines.size() > MAX_LOG) packetLines.removeFirst();
+
             if (soundEnabled) {
-                play(SpeechAlertFormatter.format(packet.displayKind,
-                    packet.frequencyMhz, packet.tentativeLevel));
+                String speech = high
+                    ? SpeechAlertFormatter.formatHigh(packet.displayKind,
+                            packet.frequencyMhz, packet.tentativeLevel)
+                    : decision == SignalEscalation.Decision.RISING
+                        ? SpeechAlertFormatter.formatRising(packet.displayKind,
+                            packet.frequencyMhz, packet.tentativeLevel)
+                        : SpeechAlertFormatter.format(packet.displayKind,
+                            packet.frequencyMhz, packet.tentativeLevel);
+                play(speech, high);
             }
         }
     }
@@ -512,15 +533,21 @@ public class ZovMonitorService extends Service {
         } catch (RuntimeException ignored) {}
     }
 
-    private void showAlert(BlePacketParser.Packet packet) {
+    private void showAlert(BlePacketParser.Packet packet,
+                           SignalEscalation.Decision decision) {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) return;
 
-        String title = "ZOV: возможное обнаружение " + packet.displayKind;
+        boolean high = decision == SignalEscalation.Decision.HIGH;
+        String title = high ? "ZOV: высокий уровень " + packet.displayKind :
+                decision == SignalEscalation.Decision.RISING
+                  ? "ZOV: сигнал усилился — " + packet.displayKind
+                  : "ZOV: возможное обнаружение " + packet.displayKind;
         String text = packet.frequencyMhz + " МГц" +
                 (packet.tentativeLevel >= 0
-                    ? " · уровень " + packet.tentativeLevel + "/31 (предп.)" : "");
+                    ? " · уровень " + packet.tentativeLevel + " (предп.)" : "") +
+                (high ? " · возможная опасность" : "");
         Notification alert = new Notification.Builder(this, ALERT_CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle(title)
@@ -566,7 +593,7 @@ public class ZovMonitorService extends Service {
     private String getLogText() {
         synchronized (lock) {
             StringBuilder sb = new StringBuilder(
-                "ZOV Monitor v0.8. Experimental BLE data, not safety-critical.\n"
+                "ZOV Monitor v0.9. Experimental BLE data, not safety-critical.\n"
                 + "MAC: " + mac + "\n"
                 + "Packets received: " + packets + "\n"
                 + "Events: " + eventsCount + "\n"
