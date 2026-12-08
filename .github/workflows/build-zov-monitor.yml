@@ -17,11 +17,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Check BLE parser using captured sample data
+        run: |
+          mkdir -p build/bletest
+          javac -encoding UTF-8 -d build/bletest app/src/main/java/org/example/zovmonitor/BlePacketParser.java tests/BlePacketParserSelfTest.java
+          java -cp build/bletest BlePacketParserSelfTest
       - name: Install Android SDK 35
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          echo "Using: $SDKMANAGER"
           "$SDKMANAGER" --install 'platforms;android-35' 'build-tools;35.0.0'
       - name: Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -32,6 +35,6 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: zov-monitor-ble-test-apk
+          name: zov-monitor-v03-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
