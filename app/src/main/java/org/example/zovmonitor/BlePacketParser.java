@@ -63,10 +63,14 @@ public final class BlePacketParser {
                             int frequency = Integer.parseInt(parts[1]);
                             if (frequency > 0 && frequency <= 20000) {
                                 String extra = parts[2];
-                                // Only the three-digit form is observed; do not guess
-                                // the encoding for levels 10–31.
-                                int level = extra.length() == 3
-                                    ? Character.digit(extra.charAt(0), 10) : -1;
+                                // Observed: 827 -> 8, 1047 -> 10, 1166 -> 11,
+                                // 1267 -> 12. Last two digits are not the level.
+                                // Values 13..31 are not yet observed on the ZOV.
+                                int level = -1;
+                                if (extra.length() == 3 || extra.length() == 4) {
+                                    int value = Integer.parseInt(extra) / 100;
+                                    if (value >= 0 && value <= 31) level = value;
+                                }
                                 return new Packet(status, msg, parts[0],
                                     isDig ? "DJI" : "FPV", frequency, extra, level,
                                     false, true);

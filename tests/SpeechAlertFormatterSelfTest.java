@@ -12,6 +12,8 @@ public class SpeechAlertFormatterSelfTest {
         require(!fpv.contains("из 31") && !dji.contains("из 31"), "no maximum in speech");
         require(SpeechAlertFormatter.format("FPV", 3240, -1).contains("не определён"), "unknown level");
         require(SpeechAlertFormatter.format("FPV", 3240, 31).endsWith("Уровень сигнала 31."), "full range formatting");
+        require(SpeechAlertFormatter.format("DJI", 5770, 10).endsWith("Уровень сигнала 10."), "actual detected 10");
+        require(SpeechAlertFormatter.format("DJI", 5770, 12).endsWith("Уровень сигнала 12."), "actual detected 12");
         System.out.println("OK — Russian speech includes type, frequency, level only");
     }
 }

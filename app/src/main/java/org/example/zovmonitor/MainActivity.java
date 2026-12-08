@@ -102,7 +102,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         root.addView(text("ZOV Monitor", 27, INK, true));
-        TextView subtitle = text("H231 · Bluetooth v0.7", 14, BLUE, true);
+        TextView subtitle = text("H231 · Bluetooth v0.8", 14, BLUE, true);
         subtitle.setPadding(0, 0, 0, dp(10));
         root.addView(subtitle);
 
@@ -252,10 +252,11 @@ public class MainActivity extends Activity {
 
     private void updateThresholdUi(int value) {
         thresholdText.setText("Порог оповещения: от " + value + " из 31");
-        thresholdCaution.setText(value >= 10 ?
-            "Уровни 10–31 в BLE ещё не расшифрованы. "
-              + "При таком пороге приложение может НЕ подать уведомление." :
-            "Уровень из BLE определяется экспериментально, а не измеряется телефоном.");
+        thresholdCaution.setText(value > 12 ?
+            "Уровни 10–12 теперь распознаются. Показания 13–31 пока "
+              + "не проверены на самом ZOV." :
+            "Пакеты с уровнями 10, 11, 12 теперь распознаются по BLE. "
+              + "Это экспериментальная расшифровка.");
     }
 
     private boolean bluetoothAllowed() {
@@ -410,7 +411,7 @@ public class MainActivity extends Activity {
                 + "\nBLE: " + detection.rawKind + " "
                 + detection.frequencyMhz + " " + detection.extra
                 + " · получено " + detection.packets + " пакетов"
-                + "\nШкала прибора 0–31; формат передачи значений выше 9 пока неизвестен.",
+                + "\nШкала прибора 0–31; уровни 10–12 прочитаны из BLE, 13–31 не проверены.",
                 12, MUTED, false);
             card.addView(details);
         }
@@ -424,7 +425,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.setType("text/plain");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v07-" +
+        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v08-" +
             System.currentTimeMillis() + ".txt");
         startActivityForResult(intent, REQUEST_EXPORT);
     }

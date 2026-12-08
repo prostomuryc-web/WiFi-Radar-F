@@ -566,7 +566,7 @@ public class ZovMonitorService extends Service {
     private String getLogText() {
         synchronized (lock) {
             StringBuilder sb = new StringBuilder(
-                "ZOV Monitor v0.7. Experimental BLE data, not safety-critical.\n"
+                "ZOV Monitor v0.8. Experimental BLE data, not safety-critical.\n"
                 + "MAC: " + mac + "\n"
                 + "Packets received: " + packets + "\n"
                 + "Events: " + eventsCount + "\n"
