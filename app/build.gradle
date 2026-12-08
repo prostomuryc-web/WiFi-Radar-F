@@ -8,8 +8,8 @@ android {
         applicationId 'org.example.zovmonitor'
         minSdk 31
         targetSdk 35
-        versionCode 9
-        versionName '0.9-experimental'
+        versionCode 10
+        versionName '1.0-experimental'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
