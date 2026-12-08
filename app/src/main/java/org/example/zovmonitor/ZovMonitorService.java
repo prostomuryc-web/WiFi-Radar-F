@@ -152,6 +152,31 @@ public class ZovMonitorService extends Service {
     private final ArrayDeque<String> events = new ArrayDeque<>();
     private final ArrayDeque<String> packetLines = new ArrayDeque<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean widgetUpdatePending;
+    private long lastWidgetUpdateElapsed;
+    private static final long WIDGET_UPDATE_INTERVAL_MS = 3500L;
+    private final Runnable widgetFlush = new Runnable() {
+        @Override public void run() {
+            synchronized (ZovMonitorService.this) {
+                widgetUpdatePending = false;
+                lastWidgetUpdateElapsed = SystemClock.elapsedRealtime();
+            }
+            try { ZovWidgetProvider.updateAll(ZovMonitorService.this); }
+            catch (RuntimeException ignored) {
+                // A missing or restricted launcher widget must not interrupt BLE.
+            }
+        }
+    };
+
+    /** Coalesce bursts: at most one widget refresh approximately each 3.5 seconds. */
+    private synchronized void requestWidgetUpdate() {
+        if (widgetUpdatePending) return;
+        long elapsed = SystemClock.elapsedRealtime() - lastWidgetUpdateElapsed;
+        long wait = lastWidgetUpdateElapsed == 0 ? 0
+                : Math.max(0, WIDGET_UPDATE_INTERVAL_MS - elapsed);
+        widgetUpdatePending = true;
+        handler.postDelayed(widgetFlush, wait);
+    }
     private BluetoothLeScanner bleScanner;
     private boolean scanning;
     private String mac = DEFAULT_MAC;
@@ -179,6 +204,7 @@ public class ZovMonitorService extends Service {
                 status = "BLE сканируется, но пакеты давно не поступали";
             }
             updateOngoingNotification();
+            requestWidgetUpdate(); // Age old rows even when BLE becomes quiet.
             handler.postDelayed(this, 10000);
         }
     };
@@ -195,6 +221,7 @@ public class ZovMonitorService extends Service {
             status = "Сбой Bluetooth-сканирования: " + code + " (повтор)";
             bleScanner = null;
             updateOngoingNotification();
+            requestWidgetUpdate();
         }
     };
 
@@ -255,6 +282,7 @@ public class ZovMonitorService extends Service {
             return START_NOT_STICKY;
         }
         if (!scanning) startScan();
+        requestWidgetUpdate();
         handler.removeCallbacks(maintenance);
         handler.postDelayed(maintenance, 10000);
         return START_STICKY;
@@ -413,6 +441,8 @@ public class ZovMonitorService extends Service {
             packetLines.addLast(latestLine);
             while (packetLines.size() > MAX_LOG) packetLines.removeFirst();
         }
+        // Never rebuild RemoteViews on every advertising packet.
+        if (packet != null && packet.candidate) requestWidgetUpdate();
     }
 
     private void processDetection(BlePacketParser.Packet packet, long now, String stamp) {
@@ -593,7 +623,7 @@ public class ZovMonitorService extends Service {
     private String getLogText() {
         synchronized (lock) {
             StringBuilder sb = new StringBuilder(
-                "ZOV Monitor v0.9. Experimental BLE data, not safety-critical.\n"
+                "ZOV Monitor v1.0. Experimental BLE data, not safety-critical.\n"
                 + "MAC: " + mac + "\n"
                 + "Packets received: " + packets + "\n"
                 + "Events: " + eventsCount + "\n"
@@ -617,6 +647,7 @@ public class ZovMonitorService extends Service {
                 service.lastPacket = null;
                 service.latestLine = "Пакетов нет";
             }
+            service.requestWidgetUpdate();
         } else {
             stoppedSnapshot = Snapshot.empty();
             stoppedLog = "";
@@ -642,10 +673,14 @@ public class ZovMonitorService extends Service {
 
     @Override public void onDestroy() {
         handler.removeCallbacks(maintenance);
+        handler.removeCallbacks(widgetFlush);
+        widgetUpdatePending = false;
         stoppedSnapshot = makeSnapshot(false);
         stoppedLog = getLogText();
         stopScan();
         if (instance == this) instance = null;
+        try { ZovWidgetProvider.updateAll(this); }
+        catch (RuntimeException ignored) {}
         try { if (tts != null) { tts.stop(); tts.shutdown(); } }
         catch (RuntimeException ignored) {}
         try { if (tone != null) tone.release(); } catch (RuntimeException ignored) {}
