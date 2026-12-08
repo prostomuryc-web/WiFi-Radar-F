@@ -24,6 +24,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -50,6 +51,9 @@ public class MainActivity extends Activity {
     private LinearLayout detectionContainer;
     private Button startBtn;
     private CheckBox audioCheck;
+    private CheckBox fpvCheck, djiCheck;
+    private SeekBar thresholdSeek;
+    private TextView thresholdText, thresholdCaution;
     private boolean isRendering;
     private final Runnable refresher = new Runnable() {
         @Override public void run() {
@@ -98,7 +102,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         root.addView(text("ZOV Monitor", 27, INK, true));
-        TextView subtitle = text("H231 · Bluetooth v0.5", 14, BLUE, true);
+        TextView subtitle = text("H231 · Bluetooth v0.6", 14, BLUE, true);
         subtitle.setPadding(0, 0, 0, dp(10));
         root.addView(subtitle);
 
@@ -138,6 +142,47 @@ public class MainActivity extends Activity {
         detectionContainer = new LinearLayout(this);
         detectionContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(detectionContainer);
+
+        TextView settingsTitle = text("НАСТРОЙКА ОПОВЕЩЕНИЙ", 15, INK, true);
+        settingsTitle.setPadding(0, dp(12), 0, dp(7));
+        root.addView(settingsTitle);
+
+        thresholdText = text("", 17, BLUE, true);
+        root.addView(thresholdText);
+        thresholdSeek = new SeekBar(this);
+        thresholdSeek.setMin(1);
+        thresholdSeek.setMax(31);
+        int preset = getSharedPreferences(ZovMonitorService.PREFS, MODE_PRIVATE)
+            .getInt(ZovMonitorService.PREF_THRESHOLD, ZovMonitorService.DEFAULT_THRESHOLD);
+        thresholdSeek.setProgress(preset);
+        root.addView(thresholdSeek);
+        thresholdCaution = text("", 12, MUTED, false);
+        root.addView(thresholdCaution);
+        updateThresholdUi(preset);
+        thresholdSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+                updateThresholdUi(value);
+                if (fromUser) ZovMonitorService.setThreshold(MainActivity.this, value);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+
+        fpvCheck = new CheckBox(this);
+        fpvCheck.setText("FPV — оповещать");
+        fpvCheck.setChecked(getSharedPreferences(ZovMonitorService.PREFS, MODE_PRIVATE)
+            .getBoolean(ZovMonitorService.PREF_FPV, true));
+        fpvCheck.setOnCheckedChangeListener((button, on) ->
+            ZovMonitorService.setTypeAlert(this, "FPV", on));
+        root.addView(fpvCheck);
+
+        djiCheck = new CheckBox(this);
+        djiCheck.setText("DJI — оповещать");
+        djiCheck.setChecked(getSharedPreferences(ZovMonitorService.PREFS, MODE_PRIVATE)
+            .getBoolean(ZovMonitorService.PREF_DJI, true));
+        djiCheck.setOnCheckedChangeListener((button, on) ->
+            ZovMonitorService.setTypeAlert(this, "DJI", on));
+        root.addView(djiCheck);
 
         audioCheck = new CheckBox(this);
         audioCheck.setText("Голос и вибрация при новом сигнале (эксперимент)");
@@ -203,6 +248,14 @@ public class MainActivity extends Activity {
         root.addView(packetView);
         setContentView(scroll);
         showSnapshot();
+    }
+
+    private void updateThresholdUi(int value) {
+        thresholdText.setText("Порог оповещения: от " + value + " из 31");
+        thresholdCaution.setText(value >= 10 ?
+            "Уровни 10–31 в BLE ещё не расшифрованы. "
+              + "При таком пороге приложение может НЕ подать уведомление." :
+            "Уровень из BLE определяется экспериментально, а не измеряется телефоном.");
     }
 
     private boolean bluetoothAllowed() {
@@ -371,7 +424,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.setType("text/plain");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v05-" +
+        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v06-" +
             System.currentTimeMillis() + ".txt");
         startActivityForResult(intent, REQUEST_EXPORT);
     }
