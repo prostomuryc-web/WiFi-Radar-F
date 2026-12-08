@@ -72,6 +72,7 @@ public class ZovMonitorService extends Service {
     private static volatile ZovMonitorService instance;
     private static volatile Snapshot stoppedSnapshot = Snapshot.empty();
     private static volatile String stoppedLog = "";
+    private static volatile List<BleSample> stoppedSamples = Collections.emptyList();
 
     public static final class Detection {
         public final String rawKind;
@@ -155,6 +156,7 @@ public class ZovMonitorService extends Service {
     private final LinkedHashMap<String, MutableDetection> detections = new LinkedHashMap<>();
     private final ArrayDeque<String> events = new ArrayDeque<>();
     private final ArrayDeque<String> packetLines = new ArrayDeque<>();
+    private final ArrayDeque<BleSample> samples = new ArrayDeque<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean widgetUpdatePending;
     private long lastWidgetUpdateElapsed;
@@ -260,6 +262,9 @@ public class ZovMonitorService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean(ZovWakeScan.PREF_ENABLED, false).apply();
+            ZovWakeScan.stop(this);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -287,6 +292,8 @@ public class ZovMonitorService extends Service {
             return START_NOT_STICKY;
         }
         if (!scanning) startScan();
+        if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(
+                ZovWakeScan.PREF_ENABLED, false)) ZovWakeScan.start(this);
         requestWidgetUpdate();
         handler.removeCallbacks(maintenance);
         handler.postDelayed(maintenance, 10000);
@@ -443,10 +450,21 @@ public class ZovMonitorService extends Service {
                 detail += " | candidate=" + packet.displayKind;
                 processDetection(packet, now, stamp);
             }
+            String rawHex = toHex(raw);
             latestLine = stamp + " | RSSI " + result.getRssi() +
-                " dBm | " + toHex(raw) + detail + (changed ? " | CHANGE" : "");
+                " dBm | " + rawHex + detail + (changed ? " | CHANGE" : "");
             packetLines.addLast(latestLine);
             while (packetLines.size() > MAX_LOG) packetLines.removeFirst();
+            samples.addLast(new BleSample(System.currentTimeMillis(), "BLE",
+                result.getRssi(),
+                packet == null ? "" : packet.rawKind,
+                packet == null ? "" : packet.displayKind,
+                packet == null ? -1 : packet.frequencyMhz,
+                packet == null ? -1 : packet.tentativeLevel,
+                packet == null ? "" : packet.status,
+                packet == null ? "" : packet.extra,
+                packet == null ? "" : packet.text, rawHex, ""));
+            while (samples.size() > MAX_LOG) samples.removeFirst();
         }
         // Coalesced refresh for all packets from ZOV, even without detection.
         requestWidgetUpdate();
@@ -622,6 +640,69 @@ public class ZovMonitorService extends Service {
         }
     }
 
+    /** Latest structured BLE samples and manually entered LCD observations. */
+    public static List<BleSample> recentSamples(int limit) {
+        ZovMonitorService service = instance;
+        List<BleSample> records;
+        if (service != null) {
+            synchronized (service.lock) { records = new ArrayList<>(service.samples); }
+        } else {
+            records = new ArrayList<>(stoppedSamples);
+        }
+        Collections.reverse(records);
+        return new ArrayList<>(records.subList(0, Math.min(records.size(),
+            Math.max(0, limit))));
+    }
+
+    /** LCD values are labelled as user-entered evidence, never as BLE. */
+    public static boolean recordScreenObservation(String kind, int mhz, int level) {
+        ZovMonitorService service = instance;
+        if (service == null || mhz < 1 || mhz > 20000 ||
+                level < 0 || level > 31) return false;
+        String rawKind = "FPV".equals(kind) ? "FPV" : "DIG";
+        synchronized (service.lock) {
+            long epoch = System.currentTimeMillis();
+            String stamp = dateStamp();
+            service.samples.addLast(new BleSample(epoch, "LCD_MANUAL",
+                BleLinkQuality.NO_RSSI, rawKind,
+                ProtocolInterpretation.kindLabel(rawKind), mhz, level,
+                "LCD_NOTE", "", "", "", "Записано вручную с экрана ZOV"));
+            while (service.samples.size() > MAX_LOG) service.samples.removeFirst();
+            service.packetLines.addLast(stamp + " | LCD_MANUAL " + rawKind +
+                    " " + mhz + " МГц level=" + level + " (entered by user)");
+            while (service.packetLines.size() > MAX_LOG) service.packetLines.removeFirst();
+            service.events.addFirst(stamp + " | LCD: " + rawKind +
+                    " " + mhz + " МГц level=" + level);
+            while (service.events.size() > MAX_EVENTS) service.events.removeLast();
+        }
+        return true;
+    }
+
+    public static String structuredExport(String format) {
+        ZovMonitorService service = instance;
+        List<BleSample> records;
+        if (service != null) {
+            synchronized (service.lock) { records = new ArrayList<>(service.samples); }
+        } else {
+            records = new ArrayList<>(stoppedSamples);
+        }
+        StringBuilder out = new StringBuilder(records.size() * 180 + 200);
+        if ("csv".equals(format)) {
+            out.append(BleSample.csvHeader()).append('\n');
+            for (BleSample sample : records) out.append(sample.csvRow()).append('\n');
+        } else if ("json".equals(format)) {
+            out.append("{\"app\":\"ZOV Monitor\",\"version\":\"1.3\",")
+               .append("\"schema\":1,\"raw_kind_is_authoritative\":true,")
+               .append("\"lcd_state_available\":false,\"records\":[\n");
+            for (int i=0;i<records.size();i++) {
+                if (i!=0) out.append(",\n");
+                out.append("  ").append(records.get(i).jsonObject());
+            }
+            out.append("\n]}\n");
+        }
+        return out.toString();
+    }
+
     public static String logText() {
         ZovMonitorService service = instance;
         return service == null ? stoppedLog : service.getLogText();
@@ -630,7 +711,7 @@ public class ZovMonitorService extends Service {
     private String getLogText() {
         synchronized (lock) {
             StringBuilder sb = new StringBuilder(
-                "ZOV Monitor v1.1. Experimental BLE data, not safety-critical.\n"
+                "ZOV Monitor v1.3. Experimental BLE data, not safety-critical.\n"
                 + "MAC: " + mac + "\n"
                 + "Packets received: " + packets + "\n"
                 + "Events: " + eventsCount + "\n"
@@ -649,6 +730,7 @@ public class ZovMonitorService extends Service {
                 service.detections.clear();
                 service.events.clear();
                 service.packetLines.clear();
+                service.samples.clear();
                 service.packets = 0;
                 service.changes = 0;
                 service.eventsCount = 0;
@@ -661,6 +743,7 @@ public class ZovMonitorService extends Service {
         } else {
             stoppedSnapshot = Snapshot.empty();
             stoppedLog = "";
+            stoppedSamples = Collections.emptyList();
         }
     }
 
@@ -687,6 +770,7 @@ public class ZovMonitorService extends Service {
         widgetUpdatePending = false;
         stoppedSnapshot = makeSnapshot(false);
         stoppedLog = getLogText();
+        synchronized (lock) { stoppedSamples = new ArrayList<>(samples); }
         stopScan();
         if (instance == this) instance = null;
         try { ZovWidgetProvider.updateAll(this); }
