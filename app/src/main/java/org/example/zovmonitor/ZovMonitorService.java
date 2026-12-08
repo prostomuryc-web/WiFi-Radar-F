@@ -457,8 +457,8 @@ public class ZovMonitorService extends Service {
                     + stamp + " | " + packet.text);
             while (packetLines.size() > MAX_LOG) packetLines.removeFirst();
             if (soundEnabled) {
-                play("Внимание! Возможный сигнал " + packet.displayKind +
-                    ". Частота " + packet.frequencyMhz + " мегагерц.");
+                play(SpeechAlertFormatter.format(packet.displayKind,
+                    packet.frequencyMhz, packet.tentativeLevel));
             }
         }
     }
@@ -566,7 +566,7 @@ public class ZovMonitorService extends Service {
     private String getLogText() {
         synchronized (lock) {
             StringBuilder sb = new StringBuilder(
-                "ZOV Monitor v0.6. Experimental BLE data, not safety-critical.\n"
+                "ZOV Monitor v0.7. Experimental BLE data, not safety-critical.\n"
                 + "MAC: " + mac + "\n"
                 + "Packets received: " + packets + "\n"
                 + "Events: " + eventsCount + "\n"
