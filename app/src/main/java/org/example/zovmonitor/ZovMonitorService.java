@@ -1,0 +1,559 @@
+package org.example.zovmonitor;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanFilter;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.speech.tts.TextToSpeech;
+
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * User-started foreground BLE receiver for ZOV H231.
+ * Not a verified safety-critical alert mechanism. Android/OEM may restrict scanning.
+ */
+public class ZovMonitorService extends Service {
+    public static final String ACTION_START = "org.example.zovmonitor.START";
+    public static final String ACTION_STOP = "org.example.zovmonitor.STOP";
+    public static final String ACTION_SOUND = "org.example.zovmonitor.SOUND";
+    public static final String EXTRA_MAC = "mac";
+    public static final String EXTRA_SOUND = "sound";
+    public static final String PREFS = "zovmonitor-v04";
+    public static final String PREF_MAC = "mac";
+    public static final String PREF_SOUND = "sound";
+    public static final String DEFAULT_MAC = "48:CA:43:BB:68:06";
+
+    private static final String MONITOR_CHANNEL = "zov_monitor_running_04";
+    private static final String ALERT_CHANNEL = "zov_monitor_alert_04";
+    private static final int SERVICE_NOTIFICATION_ID = 114;
+    private static final int MAX_LOG = 5000;
+    private static final int MAX_EVENTS = 75;
+    public static final long FRESH_MS = 30000L;
+
+    private static volatile ZovMonitorService instance;
+    private static volatile Snapshot stoppedSnapshot = Snapshot.empty();
+    private static volatile String stoppedLog = "";
+
+    public static final class Detection {
+        public final String rawKind;
+        public final String displayKind;
+        public final int frequencyMhz;
+        public final String extra;
+        public final int tentativeLevel;
+        public final long lastElapsed;
+        public final long lastTime;
+        public final int packets;
+
+        Detection(String rawKind, String displayKind, int mhz, String extra,
+                  int level, long lastElapsed, long lastTime, int packets) {
+            this.rawKind = rawKind;
+            this.displayKind = displayKind;
+            this.frequencyMhz = mhz;
+            this.extra = extra;
+            this.tentativeLevel = level;
+            this.lastElapsed = lastElapsed;
+            this.lastTime = lastTime;
+            this.packets = packets;
+        }
+    }
+
+    public static final class Snapshot {
+        public final boolean running;
+        public final boolean scanning;
+        public final String status;
+        public final String mac;
+        public final int packets;
+        public final int changes;
+        public final int eventsCount;
+        public final long lastElapsed;
+        public final String latestLine;
+        public final List<Detection> detections;
+        public final List<String> events;
+
+        Snapshot(boolean running, boolean scanning, String status, String mac,
+                 int packets, int changes, int eventsCount, long lastElapsed,
+                 String latestLine, List<Detection> detections, List<String> events) {
+            this.running = running;
+            this.scanning = scanning;
+            this.status = status;
+            this.mac = mac;
+            this.packets = packets;
+            this.changes = changes;
+            this.eventsCount = eventsCount;
+            this.lastElapsed = lastElapsed;
+            this.latestLine = latestLine;
+            this.detections = Collections.unmodifiableList(detections);
+            this.events = Collections.unmodifiableList(events);
+        }
+
+        static Snapshot empty() {
+            return new Snapshot(false, false, "Мониторинг не запущен",
+                    DEFAULT_MAC, 0, 0, 0, 0L, "Пакетов нет",
+                    new ArrayList<>(), new ArrayList<>());
+        }
+    }
+
+    private static final class MutableDetection {
+        String rawKind;
+        String displayKind;
+        int frequencyMhz;
+        int tentativeLevel;
+        String extra;
+        long lastElapsed;
+        long lastTime;
+        int packets;
+        Detection freeze() {
+            return new Detection(rawKind, displayKind, frequencyMhz, extra,
+                    tentativeLevel, lastElapsed, lastTime, packets);
+        }
+    }
+
+    private final Object lock = new Object();
+    private final LinkedHashMap<String, MutableDetection> detections = new LinkedHashMap<>();
+    private final ArrayDeque<String> events = new ArrayDeque<>();
+    private final ArrayDeque<String> packetLines = new ArrayDeque<>();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private BluetoothLeScanner bleScanner;
+    private boolean scanning;
+    private String mac = DEFAULT_MAC;
+    private String status = "Запуск мониторинга";
+    private byte[] lastPacket;
+    private long lastPacketElapsed;
+    private int packets, changes, eventsCount;
+    private int alertId = 2000;
+    private String latestLine = "Пакетов нет";
+    private boolean soundEnabled;
+    private ToneGenerator tone;
+    private Vibrator vibrator;
+    private TextToSpeech tts;
+    private boolean ttsReady;
+
+    private final Runnable maintenance = new Runnable() {
+        @Override public void run() {
+            if (instance != ZovMonitorService.this) return;
+            if (!scanning) startScan();
+            if (scanning && lastPacketElapsed > 0 &&
+                    SystemClock.elapsedRealtime() - lastPacketElapsed > 60000) {
+                status = "BLE сканируется, но пакеты давно не поступали";
+            }
+            updateOngoingNotification();
+            handler.postDelayed(this, 10000);
+        }
+    };
+
+    private final ScanCallback callback = new ScanCallback() {
+        @Override public void onScanResult(int callbackType, ScanResult result) {
+            handlePacket(result);
+        }
+        @Override public void onBatchScanResults(List<ScanResult> results) {
+            for (ScanResult r : results) handlePacket(r);
+        }
+        @Override public void onScanFailed(int code) {
+            scanning = false;
+            status = "Сбой Bluetooth-сканирования: " + code + " (повтор)";
+            bleScanner = null;
+            updateOngoingNotification();
+        }
+    };
+
+    @Override public void onCreate() {
+        super.onCreate();
+        mac = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(PREF_MAC, DEFAULT_MAC);
+        soundEnabled = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getBoolean(PREF_SOUND, false);
+        instance = this;
+        vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+        createChannels();
+        try { tone = new ToneGenerator(AudioManager.STREAM_ALARM, 95); }
+        catch (RuntimeException ignored) { tone = null; }
+        try {
+            tts = new TextToSpeech(this, code -> {
+                if (code == TextToSpeech.SUCCESS && tts != null) {
+                    int lang = tts.setLanguage(new Locale("ru", "RU"));
+                    ttsReady = lang != TextToSpeech.LANG_MISSING_DATA &&
+                        lang != TextToSpeech.LANG_NOT_SUPPORTED;
+                }
+            });
+        } catch (RuntimeException ignored) { ttsReady = false; }
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (intent != null && ACTION_SOUND.equals(intent.getAction())) {
+            setSoundEnabled(intent.getBooleanExtra(EXTRA_SOUND, false));
+            return START_STICKY;
+        }
+        if (intent != null && intent.hasExtra(EXTRA_MAC)) {
+            String requested = intent.getStringExtra(EXTRA_MAC);
+            if (requested != null &&
+                    requested.toUpperCase(Locale.ROOT)
+                        .matches("[0-9A-F]{2}(:[0-9A-F]{2}){5}")) {
+                mac = requested.toUpperCase(Locale.ROOT);
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putString(PREF_MAC, mac).apply();
+            }
+        }
+        try {
+            Notification persistent = buildOngoing();
+            startForeground(SERVICE_NOTIFICATION_ID, persistent,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        } catch (RuntimeException error) {
+            status = "Не удалось запустить фоновый сервис: " + error.getMessage();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!scanning) startScan();
+        handler.removeCallbacks(maintenance);
+        handler.postDelayed(maintenance, 10000);
+        return START_STICKY;
+    }
+
+    public static void setAudio(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(PREF_SOUND, enabled).apply();
+        ZovMonitorService active = instance;
+        if (active != null) active.setSoundEnabled(enabled);
+    }
+
+    private void setSoundEnabled(boolean enabled) {
+        soundEnabled = enabled;
+        if (!enabled) {
+            try { if (tone != null) tone.stopTone(); } catch (RuntimeException ignored) {}
+            try { if (tts != null) tts.stop(); } catch (RuntimeException ignored) {}
+            try { if (vibrator != null) vibrator.cancel(); } catch (RuntimeException ignored) {}
+        }
+    }
+
+    public static void testSound(Context context) {
+        ZovMonitorService active = instance;
+        if (active != null) {
+            active.play("Проверка оповещения ZOV Monitor. Это тест.");
+        }
+    }
+
+    private void play(String text) {
+        try {
+            if (tone != null) tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1500);
+        } catch (RuntimeException ignored) {}
+        try {
+            if (vibrator != null && vibrator.hasVibrator()) {
+                vibrator.vibrate(VibrationEffect.createWaveform(
+                    new long[]{0, 240, 150, 300, 150, 350}, -1));
+            }
+        } catch (RuntimeException ignored) {}
+        if (ttsReady && tts != null) {
+            tts.speak(text, TextToSpeech.QUEUE_ADD, null,
+                "zov-" + SystemClock.elapsedRealtime());
+        }
+    }
+
+    private boolean haveBluetoothPermissions() {
+        return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
+                    == PackageManager.PERMISSION_GRANTED &&
+               checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                    == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void startScan() {
+        if (!haveBluetoothPermissions()) {
+            status = "Нет разрешения на устройства поблизости";
+            return;
+        }
+        BluetoothManager manager = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        try {
+            if (adapter == null || !adapter.isEnabled()) {
+                status = "Bluetooth выключен";
+                return;
+            }
+            bleScanner = adapter.getBluetoothLeScanner();
+            if (bleScanner == null) {
+                status = "BLE-сканер пока недоступен";
+                return;
+            }
+            List<ScanFilter> filters = new ArrayList<>();
+            filters.add(new ScanFilter.Builder().setDeviceAddress(mac).build());
+            ScanSettings settings = new ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .setReportDelay(0)
+                    .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+                    .build();
+            bleScanner.startScan(filters, settings, callback);
+            scanning = true;
+            status = "Фоновый BLE-мониторинг запущен";
+        } catch (RuntimeException error) {
+            scanning = false;
+            status = "Ошибка сканирования: " + error.getMessage();
+        }
+    }
+
+    private void stopScan() {
+        if (bleScanner != null && scanning && haveBluetoothPermissions()) {
+            try { bleScanner.stopScan(callback); } catch (RuntimeException ignored) {}
+        }
+        bleScanner = null;
+        scanning = false;
+    }
+
+    private void handlePacket(ScanResult result) {
+        if (!scanning || result == null || result.getScanRecord() == null) return;
+        byte[] raw = result.getScanRecord().getBytes();
+        if (raw == null) return;
+        BlePacketParser.Packet packet = BlePacketParser.parse(raw);
+        long now = SystemClock.elapsedRealtime();
+        String stamp = dateStamp();
+        synchronized (lock) {
+            boolean changed = lastPacket != null && !Arrays.equals(lastPacket, raw);
+            if (changed) changes++;
+            lastPacket = Arrays.copyOf(raw, raw.length);
+            packets++;
+            lastPacketElapsed = now;
+            status = "Получаем BLE-пакеты";
+            String detail = packet == null ? "" :
+                " | status=" + packet.status + " text=" + packet.text;
+            if (packet != null && packet.candidate) {
+                detail += " | candidate=" + packet.displayKind;
+                processDetection(packet, now, stamp);
+            }
+            latestLine = stamp + " | RSSI " + result.getRssi() +
+                " dBm | " + toHex(raw) + detail + (changed ? " | CHANGE" : "");
+            packetLines.addLast(latestLine);
+            while (packetLines.size() > MAX_LOG) packetLines.removeFirst();
+        }
+    }
+
+    private void processDetection(BlePacketParser.Packet packet, long now, String stamp) {
+        String key = packet.rawKind + ":" + packet.frequencyMhz;
+        MutableDetection existing = detections.get(key);
+        boolean newEvent = existing == null || now - existing.lastElapsed > FRESH_MS;
+        if (existing == null) {
+            existing = new MutableDetection();
+            existing.rawKind = packet.rawKind;
+            existing.displayKind = packet.displayKind;
+            existing.frequencyMhz = packet.frequencyMhz;
+            detections.put(key, existing);
+            if (detections.size() > 80) {
+                String oldest = detections.keySet().iterator().next();
+                detections.remove(oldest);
+            }
+        }
+        existing.extra = packet.extra;
+        existing.tentativeLevel = packet.tentativeLevel;
+        existing.lastElapsed = now;
+        existing.lastTime = System.currentTimeMillis();
+        existing.packets++;
+        if (newEvent) {
+            eventsCount++;
+            String event = stamp + "  " + packet.displayKind +
+                "  " + packet.frequencyMhz + " МГц" +
+                (packet.tentativeLevel >= 0 ?
+                    "  · вероятный уровень " + packet.tentativeLevel : "");
+            events.addFirst(event);
+            while (events.size() > MAX_EVENTS) events.removeLast();
+            showAlert(packet);
+            if (soundEnabled) {
+                play("Внимание! Возможный сигнал " + packet.displayKind +
+                    ". Частота " + packet.frequencyMhz + " мегагерц.");
+            }
+        }
+    }
+
+    private void createChannels() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        NotificationChannel ongoing = new NotificationChannel(
+            MONITOR_CHANNEL, "Работа BLE-монитора", NotificationManager.IMPORTANCE_LOW);
+        ongoing.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannel(ongoing);
+
+        NotificationChannel alerts = new NotificationChannel(
+            ALERT_CHANNEL, "Возможные обнаружения ZOV", NotificationManager.IMPORTANCE_HIGH);
+        alerts.setDescription("Экспериментальные уведомления по BLE-пакетам ZOV");
+        alerts.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        alerts.setSound(null, null); // App's test tone/TTS is a separate opt-in.
+        alerts.enableVibration(false);
+        nm.createNotificationChannel(alerts);
+    }
+
+    private PendingIntent openAppIntent() {
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(this, 10, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private Notification buildOngoing() {
+        Intent stop = new Intent(this, ZovMonitorService.class).setAction(ACTION_STOP);
+        PendingIntent stopIntent = PendingIntent.getService(this, 11, stop,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        String subtitle = status;
+        return new Notification.Builder(this, MONITOR_CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("ZOV Monitor · BLE")
+                .setContentText(subtitle)
+                .setContentIntent(openAppIntent())
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .addAction(android.R.drawable.ic_media_pause,
+                        "Остановить", stopIntent)
+                .build();
+    }
+
+    private void updateOngoingNotification() {
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            nm.notify(SERVICE_NOTIFICATION_ID, buildOngoing());
+        } catch (RuntimeException ignored) {}
+    }
+
+    private void showAlert(BlePacketParser.Packet packet) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) return;
+
+        String title = "ZOV: возможное обнаружение " + packet.displayKind;
+        String text = packet.frequencyMhz + " МГц" +
+                (packet.tentativeLevel >= 0
+                    ? " · уровень ~" + packet.tentativeLevel + " (гипотеза)" : "");
+        Notification alert = new Notification.Builder(this, ALERT_CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(
+                    text + ". По данным детектора; требуется проверка."))
+                .setContentIntent(openAppIntent())
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setPriority(Notification.PRIORITY_HIGH)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setWhen(System.currentTimeMillis())
+                .setShowWhen(true)
+                .setTimeoutAfter(180000L)
+                .build();
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            nm.notify(++alertId, alert);
+        } catch (RuntimeException ignored) {}
+    }
+
+    public static Snapshot snapshot() {
+        ZovMonitorService service = instance;
+        return service == null ? stoppedSnapshot : service.makeSnapshot(true);
+    }
+
+    private Snapshot makeSnapshot(boolean running) {
+        synchronized (lock) {
+            List<Detection> items = new ArrayList<>();
+            for (MutableDetection record : detections.values()) items.add(record.freeze());
+            items.sort((a,b) -> Long.compare(b.lastElapsed, a.lastElapsed));
+            return new Snapshot(running, scanning, status, mac,
+                packets, changes, eventsCount, lastPacketElapsed,
+                latestLine, items, new ArrayList<>(events));
+        }
+    }
+
+    public static String logText() {
+        ZovMonitorService service = instance;
+        return service == null ? stoppedLog : service.getLogText();
+    }
+
+    private String getLogText() {
+        synchronized (lock) {
+            StringBuilder sb = new StringBuilder(
+                "ZOV Monitor v0.4. Experimental BLE data, not safety-critical.\n"
+                + "MAC: " + mac + "\n"
+                + "Packets received: " + packets + "\n"
+                + "Events: " + eventsCount + "\n"
+                + "Log includes at most the last " + MAX_LOG + " packets.\n\n");
+            for (String line : packetLines) sb.append(line).append('\n');
+            return sb.toString();
+        }
+    }
+
+    public static void clearData() {
+        ZovMonitorService service = instance;
+        if (service != null) {
+            synchronized (service.lock) {
+                service.detections.clear();
+                service.events.clear();
+                service.packetLines.clear();
+                service.packets = 0;
+                service.changes = 0;
+                service.eventsCount = 0;
+                service.lastPacketElapsed = 0;
+                service.lastPacket = null;
+                service.latestLine = "Пакетов нет";
+            }
+        } else {
+            stoppedSnapshot = Snapshot.empty();
+            stoppedLog = "";
+        }
+    }
+
+    private static String dateStamp() {
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT)
+                .format(new Date());
+    }
+    private static String toHex(byte[] bytes) {
+        char[] chars = "0123456789ABCDEF".toCharArray();
+        StringBuilder builder = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            builder.append(chars[(b >>> 4) & 15]).append(chars[b & 15]);
+        }
+        return builder.toString();
+    }
+
+    @Override public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override public void onDestroy() {
+        handler.removeCallbacks(maintenance);
+        stoppedSnapshot = makeSnapshot(false);
+        stoppedLog = getLogText();
+        stopScan();
+        if (instance == this) instance = null;
+        try { if (tts != null) { tts.stop(); tts.shutdown(); } }
+        catch (RuntimeException ignored) {}
+        try { if (tone != null) tone.release(); } catch (RuntimeException ignored) {}
+        super.onDestroy();
+    }
+}

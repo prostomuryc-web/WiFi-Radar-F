@@ -1,34 +1,34 @@
 import org.example.zovmonitor.BlePacketParser;
 
 public class BlePacketParserSelfTest {
-    private static byte[] hex(String src) {
+    static byte[] hex(String src) {
         byte[] out = new byte[src.length()/2];
-        for (int i=0; i<out.length; i++) {
-            out[i] = (byte)Integer.parseInt(src.substring(i*2, i*2+2),16);
-        }
+        for (int i=0;i<out.length;i++)
+            out[i]=(byte)Integer.parseInt(src.substring(i*2,i*2+2),16);
         return out;
     }
-    private static void require(boolean value, String message) {
-        if (!value) throw new AssertionError(message);
+    static void ensure(boolean ok, String msg) {
+        if (!ok) throw new AssertionError(msg);
     }
     public static void main(String[] args) {
         BlePacketParser.Packet normal = BlePacketParser.parse(hex(
             "0201060CFFA23100003442423638303400000000"));
-        require(normal != null && normal.normal && !normal.candidate
-            && "0000".equals(normal.status), "normal packet");
+        ensure(normal!=null && normal.normal && !normal.candidate, "normal");
         BlePacketParser.Packet dig = BlePacketParser.parse(hex(
-            "02010611FFA23102004449472035373435203833300000000000"));
-        require(dig != null && dig.candidate && "DIG".equals(dig.kind)
-            && dig.frequencyMhz == 5745 && "830".equals(dig.unknownValue),
-            "DIG packet");
+            "02010611FFA2310200444947203537343520383237000000000000"));
+        ensure(dig!=null && dig.candidate && "DIG".equals(dig.rawKind)
+            && "DJI".equals(dig.displayKind) && dig.frequencyMhz==5745
+            && dig.tentativeLevel==8 && "827".equals(dig.extra), "DJI UI map and level 8");
         BlePacketParser.Packet fpv = BlePacketParser.parse(hex(
-            "02010611FFA23101004650562038313630203732330000000000"));
-        require(fpv != null && fpv.candidate && "FPV".equals(fpv.kind)
-            && fpv.frequencyMhz == 8160 && "723".equals(fpv.unknownValue),
-            "FPV packet");
-        require(BlePacketParser.parse(hex("020106")) == null, "empty payload");
-        require(BlePacketParser.parse(hex("02010611FFA2310200444947")) == null,
-            "truncated packet");
-        System.out.println("OK — normal, DIG, FPV and malformed BLE frames");
+            "02010611FFA2310100465056203831363020373233000000000000"));
+        ensure(fpv!=null && fpv.candidate && "FPV".equals(fpv.displayKind)
+            && fpv.frequencyMhz==8160 && fpv.tentativeLevel==7, "FPV level 7");
+        BlePacketParser.Packet dig2=BlePacketParser.parse(hex(
+            "02010611FFA23102004449472035383030203833310000000000"));
+        ensure(dig2!=null && dig2.frequencyMhz==5800, "multiple DJI freq");
+        ensure(BlePacketParser.parse(hex("020106"))==null,"no vendor");
+        ensure(BlePacketParser.parse(hex("02010611FFA2310200444947"))==null,
+            "truncated");
+        System.out.println("OK — BLE packets, DJI name, likely level, FPV, malformed frames");
     }
 }

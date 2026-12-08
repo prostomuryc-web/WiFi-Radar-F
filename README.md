@@ -1,24 +1,26 @@
-# ZOV Monitor 0.3 — experimental BLE viewer
+# ZOV Monitor v0.4 — experimental BLE receiver
 
-**Diagnostic prototype only, not a validated drone warning system.**
-This app does not directly detect aircraft; it displays BLE broadcasts received from a ZOV H231. False negatives and false positives are possible. Scanning stops when app leaves the foreground. Do not rely on it for safety-critical decisions.
+This app is a diagnostic display for ZOV H231 BLE advertisements, **not a validated drone detector or a reliable warning system**. BLE may miss packets even while the background service is running. It should not be used for safety-critical decision-making.
 
-## Observed Bluetooth sample packets
+## New in 0.4
+* The observed BLE text prefix "DIG" is displayed as "DJI" at the user's request. This is a **UI label mapping only**, not a verified official protocol definition. RAW logs preserve DIG.
+* Manufacturer ID A2 31; status 0200/DIG and 0100/FPV from observed logs.
+* Each type+frequency pair has its own entry, e.g. DIG:5834, DIG:5800, FPV:8160. An event triggers on first packet or after 30 seconds without packets from the **same pair**.
+* A digit from the additional field is displayed as **tentative detector level**: DIG 5745 827 → 8; FPV 8160 723 → 7. The correspondence is inferred from sample display photos and is not officially documented. Remaining digits remain uninterpreted. Bluetooth RSSI is not drone signal strength.
+* User-started Android foreground service using \`connectedDevice\` service type keeps BLE scans active when you leave the app or lock screen, while Android/OEM allows. Persistent notification with STOP button.
+* Separate high-priority public alert notifications are intended to be visible on a locked screen, if user permission and device lockscreen notification settings allow. Alert sound/TTS/vibration require opt-in; disabled initially.
+* Same package ID as earlier versions; background service stores last 5000 RAW packets and up to 75 events (all in memory; service termination or device reboot can lose data).
+* The app does not auto-run after reboot.
 
-* Normal frame: company ID A2 31; status 00 00; ASCII 4BB6804.
-* Reported screen alert: A2 31; status 02 00; ASCII DIG 5745 830.
-* Second display entry: A2 31; status 01 00; ASCII FPV 8160 723.
-* The meaning of the final numeric field is unknown. DIG is kept verbatim because an explicit protocol mapping to DJI has not been validated. RSSI is phone Bluetooth signal strength, not drone distance.
-
-## v0.3
-* Separate DIG and FPV cards, showing frequency (MHz), last-received time, and unknown numeric field.
-* Each type has its own new-event detection; repeated alternating BLE advertisements do not trigger repeated sound. A gap of 30 seconds or a frequency change starts a new event.
-* Journal of last 15 first-seen events and export of entire RAW BLE advertisement log as TXT.
-* Optional single tone + Russian speech + vibration per new event. Default OFF. Manual mute and audio test.
-* Android 15/16 system bar insets prevent the status clock from covering title.
-* Does not run in background or guarantee detection.
+## Setup on Xiaomi/Poco
+1. Give app **Nearby devices** and **Notifications** permission.
+2. Tap **НАЧАТЬ ФОНОВЫЙ МОНИТОРИНГ** while the app is visible. Check the persistent ZOV notification.
+3. In Phone Settings > Apps > ZOV Monitor > Battery, select **No restrictions** or the equivalent (wording varies). In Notifications, enable alerts and *Show on lock screen*.
+4. You can lock the screen. Android may still throttle scans or stop the service due to battery policies; do not assume guaranteed continuous monitoring.
+5. For test only, enable audio. Alert notifications are based on BLE candidate patterns and can be false.
 
 ## Build
-GitHub Actions workflow on branch zov-monitor-apk-build compiles with Java 17, Android SDK 35, Gradle 8.9 and executes plain Java BLE parser tests for normal, DIG, FPV and malformed packets. Download the latest artifact zov-monitor-v03-apk, extract app-debug.apk and install. Version code is 3 with applicationId org.example.zovmonitor. A debug signing key may change between CI runs, requiring uninstall of prior versions (export log first).
+GitHub Actions \`zov-monitor-apk-build\` produces \`zov-monitor-v04-apk\` including \`app-debug.apk\` after parser self-tests. If the debug signature changes between CI builds, uninstall the earlier build after exporting its log.
 
-Note: No automatic response or enforcement action is performed; no telemetry is sent to any server.
+## Risks
+Only candidate BLE patterns have been reverse-engineered from a handful of samples. Neither the displayed aircraft classification nor level indicates independently verified drone type, distance, direction, or danger. Lock-screen visibility depends on Android permissions and Poco HyperOS settings.

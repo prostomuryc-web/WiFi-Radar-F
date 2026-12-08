@@ -17,7 +17,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Check BLE parser using captured sample data
+      - name: Test BLE packet parser
         run: |
           mkdir -p build/bletest
           javac -encoding UTF-8 -d build/bletest app/src/main/java/org/example/zovmonitor/BlePacketParser.java tests/BlePacketParserSelfTest.java
@@ -35,6 +35,6 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: zov-monitor-v03-apk
+          name: zov-monitor-v04-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
