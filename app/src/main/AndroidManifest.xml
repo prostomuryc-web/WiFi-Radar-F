@@ -11,7 +11,7 @@
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
-    <application android:allowBackup="false" android:label="ZOV Monitor 0.5"
+    <application android:allowBackup="false" android:label="ZOV Monitor 0.6"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true">
