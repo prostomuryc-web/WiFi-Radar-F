@@ -47,7 +47,8 @@ public class MainActivity extends Activity {
     private static final int BG = Color.rgb(244, 247, 251);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private EditText macField;
-    private TextView statusView, statsView, eventView, packetView;
+    private TextView statusView, statsView, eventView, packetView, bleLinkView;
+    private ProgressBar bleLinkBars;
     private LinearLayout detectionContainer;
     private Button startBtn;
     private CheckBox audioCheck;
@@ -102,7 +103,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         root.addView(text("ZOV Monitor", 27, INK, true));
-        TextView subtitle = text("H231 · Bluetooth v1.0", 14, BLUE, true);
+        TextView subtitle = text("H231 · Bluetooth v1.1", 14, BLUE, true);
         subtitle.setPadding(0, 0, 0, dp(10));
         root.addView(subtitle);
 
@@ -134,6 +135,23 @@ public class MainActivity extends Activity {
         statusView = text("Мониторинг не запущен", 15, BLUE, true);
         statusView.setPadding(0, dp(8), 0, dp(12));
         root.addView(statusView);
+
+        bleLinkView = text("BLE ZOV: нет данных", 15, INK, true);
+        bleLinkView.setPadding(dp(13), dp(12), dp(13), dp(7));
+        bleLinkView.setBackground(background(Color.WHITE));
+        root.addView(bleLinkView);
+
+        bleLinkBars = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bleLinkBars.setMax(4);
+        bleLinkBars.setProgress(0);
+        bleLinkBars.setProgressTintList(ColorStateList.valueOf(Color.rgb(38, 135, 96)));
+        bleLinkBars.setProgressBackgroundTintList(ColorStateList.valueOf(
+            Color.rgb(214, 225, 233)));
+        LinearLayout.LayoutParams bleBarsParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(9));
+        bleBarsParams.topMargin = dp(6);
+        bleBarsParams.bottomMargin = dp(10);
+        root.addView(bleLinkBars, bleBarsParams);
 
         TextView title = text("ОБНАРУЖЕНИЯ ПО BLE", 13, MUTED, true);
         title.setPadding(0, 0, 0, dp(7));
@@ -330,7 +348,16 @@ public class MainActivity extends Activity {
         statusView.setText(status);
         statusView.setTextColor(snapshot.scanning ? Color.rgb(22, 111, 75) : BLUE);
 
-        renderDetectionCards(snapshot, SystemClock.elapsedRealtime());
+        long now = SystemClock.elapsedRealtime();
+        boolean linkFresh = BleLinkQuality.isFresh(snapshot.running,
+            snapshot.scanning, now, snapshot.lastElapsed);
+        bleLinkView.setText(BleLinkQuality.format(snapshot.bleRssiDbm, linkFresh)
+            + "\nЭто приём Bluetooth от ZOV, а не сила сигнала FPV/DJI.");
+        bleLinkView.setTextColor(linkFresh ? Color.rgb(22, 111, 75) : MUTED);
+        bleLinkBars.setProgress(linkFresh
+            ? BleLinkQuality.bars(snapshot.bleRssiDbm) : 0);
+
+        renderDetectionCards(snapshot, now);
 
         statsView.setText("Получено пакетов: " + snapshot.packets
             + " · Изменений: " + snapshot.changes
@@ -430,7 +457,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.setType("text/plain");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v10-" +
+        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v11-" +
             System.currentTimeMillis() + ".txt");
         startActivityForResult(intent, REQUEST_EXPORT);
     }

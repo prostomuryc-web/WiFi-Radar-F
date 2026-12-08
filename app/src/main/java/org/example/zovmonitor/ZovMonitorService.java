@@ -104,13 +104,15 @@ public class ZovMonitorService extends Service {
         public final int changes;
         public final int eventsCount;
         public final long lastElapsed;
+        public final int bleRssiDbm;
         public final String latestLine;
         public final List<Detection> detections;
         public final List<String> events;
 
         Snapshot(boolean running, boolean scanning, String status, String mac,
                  int packets, int changes, int eventsCount, long lastElapsed,
-                 String latestLine, List<Detection> detections, List<String> events) {
+                 int bleRssiDbm, String latestLine,
+                 List<Detection> detections, List<String> events) {
             this.running = running;
             this.scanning = scanning;
             this.status = status;
@@ -119,6 +121,7 @@ public class ZovMonitorService extends Service {
             this.changes = changes;
             this.eventsCount = eventsCount;
             this.lastElapsed = lastElapsed;
+            this.bleRssiDbm = bleRssiDbm;
             this.latestLine = latestLine;
             this.detections = Collections.unmodifiableList(detections);
             this.events = Collections.unmodifiableList(events);
@@ -126,8 +129,8 @@ public class ZovMonitorService extends Service {
 
         static Snapshot empty() {
             return new Snapshot(false, false, "Мониторинг не запущен",
-                    DEFAULT_MAC, 0, 0, 0, 0L, "Пакетов нет",
-                    new ArrayList<>(), new ArrayList<>());
+                    DEFAULT_MAC, 0, 0, 0, 0L, BleLinkQuality.NO_RSSI,
+                    "Пакетов нет", new ArrayList<>(), new ArrayList<>());
         }
     }
 
@@ -183,6 +186,7 @@ public class ZovMonitorService extends Service {
     private String status = "Запуск мониторинга";
     private byte[] lastPacket;
     private long lastPacketElapsed;
+    private int bleRssiDbm = BleLinkQuality.NO_RSSI;
     private int packets, changes, eventsCount;
     private int alertId = 2000;
     private String latestLine = "Пакетов нет";
@@ -429,6 +433,8 @@ public class ZovMonitorService extends Service {
             lastPacket = Arrays.copyOf(raw, raw.length);
             packets++;
             lastPacketElapsed = now;
+            // Last signal level of ZOV Bluetooth advertising, NOT of FPV/DJI.
+            bleRssiDbm = result.getRssi();
             status = "Получаем BLE-пакеты";
             String detail = packet == null ? "" :
                 " | status=" + packet.status + " text=" + packet.text;
@@ -441,8 +447,8 @@ public class ZovMonitorService extends Service {
             packetLines.addLast(latestLine);
             while (packetLines.size() > MAX_LOG) packetLines.removeFirst();
         }
-        // Never rebuild RemoteViews on every advertising packet.
-        if (packet != null && packet.candidate) requestWidgetUpdate();
+        // Coalesced refresh for all packets from ZOV, even without detection.
+        requestWidgetUpdate();
     }
 
     private void processDetection(BlePacketParser.Packet packet, long now, String stamp) {
@@ -611,7 +617,7 @@ public class ZovMonitorService extends Service {
             items.sort((a,b) -> Long.compare(b.lastElapsed, a.lastElapsed));
             return new Snapshot(running, scanning, status, mac,
                 packets, changes, eventsCount, lastPacketElapsed,
-                latestLine, items, new ArrayList<>(events));
+                bleRssiDbm, latestLine, items, new ArrayList<>(events));
         }
     }
 
@@ -623,10 +629,12 @@ public class ZovMonitorService extends Service {
     private String getLogText() {
         synchronized (lock) {
             StringBuilder sb = new StringBuilder(
-                "ZOV Monitor v1.0. Experimental BLE data, not safety-critical.\n"
+                "ZOV Monitor v1.1. Experimental BLE data, not safety-critical.\n"
                 + "MAC: " + mac + "\n"
                 + "Packets received: " + packets + "\n"
                 + "Events: " + eventsCount + "\n"
+                + "Last ZOV BLE RSSI: " + (bleRssiDbm == BleLinkQuality.NO_RSSI
+                    ? "unavailable" : bleRssiDbm + " dBm") + "\n"
                 + "Log includes at most the last " + MAX_LOG + " packets.\n\n");
             for (String line : packetLines) sb.append(line).append('\n');
             return sb.toString();
@@ -644,6 +652,7 @@ public class ZovMonitorService extends Service {
                 service.changes = 0;
                 service.eventsCount = 0;
                 service.lastPacketElapsed = 0;
+                service.bleRssiDbm = BleLinkQuality.NO_RSSI;
                 service.lastPacket = null;
                 service.latestLine = "Пакетов нет";
             }

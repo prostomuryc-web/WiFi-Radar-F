@@ -48,20 +48,23 @@ public final class ZovWidgetProvider extends AppWidgetProvider {
         views.setOnClickPendingIntent(R.id.zov_widget_root, tap);
 
         ZovMonitorService.Snapshot snap = ZovMonitorService.snapshot();
-        if (snap.running && snap.scanning) {
-            String stamp = new SimpleDateFormat("HH:mm:ss", Locale.ROOT)
-                    .format(new Date());
+        long now = SystemClock.elapsedRealtime();
+        boolean linkFresh = BleLinkQuality.isFresh(snap.running,
+                snap.scanning, now, snap.lastElapsed);
+        if (linkFresh) {
             views.setTextViewText(R.id.zov_widget_status,
-                    "BLE: поиск работает · " + stamp);
+                    BleLinkQuality.format(snap.bleRssiDbm, true));
+        } else if (snap.running && snap.scanning) {
+            views.setTextViewText(R.id.zov_widget_status,
+                    BleLinkQuality.format(snap.bleRssiDbm, false));
         } else if (snap.running) {
             views.setTextViewText(R.id.zov_widget_status,
-                    "BLE не сканирует · открой приложение");
+                    "BLE не сканирует · нет свежих данных");
         } else {
             views.setTextViewText(R.id.zov_widget_status,
                     "Мониторинг остановлен · старые данные");
         }
 
-        long now = SystemClock.elapsedRealtime();
         int count = 0;
         for (ZovMonitorService.Detection detection : snap.detections) {
             if (count == ROW_IDS.length) break;
