@@ -14,6 +14,15 @@ public class SpeechAlertFormatterSelfTest {
         require(SpeechAlertFormatter.format("FPV", 3240, 31).endsWith("Уровень сигнала 31."), "full range formatting");
         require(SpeechAlertFormatter.format("DJI", 5770, 10).endsWith("Уровень сигнала 10."), "actual detected 10");
         require(SpeechAlertFormatter.format("DJI", 5770, 12).endsWith("Уровень сигнала 12."), "actual detected 12");
-        System.out.println("OK — Russian speech includes type, frequency, level only");
+        String growing = SpeechAlertFormatter.formatRising("DJI", 5770, 12);
+        require(growing.equals("Внимание! DJI. Частота 5770 мегагерц. " +
+                "Сигнал усилился. Уровень сигнала 12."), "five-step spoken increase");
+        String high = SpeechAlertFormatter.formatHigh("FPV", 3240, 20);
+        require(high.contains("Частота 3240 мегагерц."), "high frequency in speech");
+        require(high.contains("Уровень сигнала 20."), "high value in speech");
+        require(high.contains("Возможная опасность."), "high warning in speech");
+        require(!growing.contains("из 31") && !high.contains("из 31"),
+                "voice never mentions scale maximum");
+        System.out.println("OK — Russian FPV/DJI speech, frequency, rising value, level-20 warning");
     }
 }
