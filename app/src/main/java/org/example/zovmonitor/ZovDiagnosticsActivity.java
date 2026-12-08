@@ -65,8 +65,8 @@ public final class ZovDiagnosticsActivity extends Activity {
         scroll.addView(root);
 
         root.addView(label("Диагностика ZOV · BLE", 24, true));
-        root.addView(label("Здесь видны оригинальные коды. DIG → DJI остаётся "
-            + "рабочей гипотезой; какие строки показаны на LCD, из BLE пока неизвестно.",
+        root.addView(label("Исходный код DIG означает цифровое обнаружение; DJI на LCD — "
+            + "ещё непроверенное соответствие. Здесь показаны сырые BLE-пакеты.",
             14, false));
 
         Button about = new Button(this);
@@ -81,7 +81,7 @@ public final class ZovDiagnosticsActivity extends Activity {
             12, false));
 
         isFpv = new CheckBox(this);
-        isFpv.setText("Это FPV (иначе DIG / предположительно DJI)");
+        isFpv.setText("Это FPV (иначе DIG — цифровой)");
         root.addView(isFpv);
         frequency = new EditText(this);
         frequency.setHint("Частота на LCD, МГц (например, 5785)");

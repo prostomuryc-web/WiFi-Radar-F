@@ -17,15 +17,15 @@ public class BlePacketParserSelfTest {
         BlePacketParser.Packet dig = BlePacketParser.parse(hex(
             "02010611FFA2310200444947203537343520383237000000000000"));
         ensure(dig!=null && dig.candidate && "DIG".equals(dig.rawKind)
-            && "DJI".equals(dig.displayKind) && dig.frequencyMhz==5745
-            && dig.tentativeLevel==8 && "827".equals(dig.extra), "DJI UI map and level 8");
+            && "DIG".equals(dig.displayKind) && dig.frequencyMhz==5745
+            && dig.tentativeLevel==8 && "827".equals(dig.extra), "raw DIG retained and level 8");
         BlePacketParser.Packet fpv = BlePacketParser.parse(hex(
             "02010611FFA2310100465056203831363020373233000000000000"));
         ensure(fpv!=null && fpv.candidate && "FPV".equals(fpv.displayKind)
             && fpv.frequencyMhz==8160 && fpv.tentativeLevel==7, "FPV level 7");
         BlePacketParser.Packet dig2=BlePacketParser.parse(hex(
             "02010611FFA23102004449472035383030203833310000000000"));
-        ensure(dig2!=null && dig2.frequencyMhz==5800, "multiple DJI freq");
+        ensure(dig2!=null && dig2.frequencyMhz==5800, "multiple DIG freq");
         // Previously observed level 5 pattern: FPV 3240 527.
         BlePacketParser.Packet level5=BlePacketParser.parse(hex(
             "02010611FFA2310100465056203332343020353237000000000000"));
@@ -53,6 +53,6 @@ public class BlePacketParserSelfTest {
         ensure(BlePacketParser.parse(hex("020106"))==null,"no vendor");
         ensure(BlePacketParser.parse(hex("02010611FFA2310200444947"))==null,
             "truncated");
-        System.out.println("OK — BLE packets, DJI name, likely level, FPV, malformed frames");
+        System.out.println("OK — BLE packets, raw DIG retained, tentative levels, FPV, malformed frames");
     }
 }

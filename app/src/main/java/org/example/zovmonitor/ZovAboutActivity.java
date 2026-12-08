@@ -56,7 +56,7 @@ public final class ZovAboutActivity extends Activity {
         scroll.addView(root);
 
         root.addView(line("О ZOV H231", 26, true));
-        root.addView(line("ZOV Monitor v1.3 — экспериментальная интеграция по "
+        root.addView(line("ZOV Monitor v1.4 — экспериментальная интеграция по "
             + "Bluetooth Low Energy.\n"
             + "BLE MAC: " + getSharedPreferences(ZovMonitorService.PREFS, MODE_PRIVATE)
               .getString(ZovMonitorService.PREF_MAC, ZovMonitorService.DEFAULT_MAC)
@@ -66,7 +66,7 @@ public final class ZovAboutActivity extends Activity {
 
         root.addView(line("Версия прошивки детектора (указывается вручную)", 15, true));
         firmware = new EditText(this);
-        firmware.setHint("Например 4.1b742 — проверь в меню ZOV");
+        firmware.setHint("Например 4.1b802 — проверь в меню ZOV");
         firmware.setSingleLine(true);
         firmware.setText(getSharedPreferences(ZovMonitorService.PREFS, MODE_PRIVATE)
             .getString(PREF_FIRMWARE, ""));
@@ -84,8 +84,8 @@ public final class ZovAboutActivity extends Activity {
 
         root.addView(line("Что подтверждено и что неизвестно", 16, true));
         root.addView(line("Известны BLE-пакеты с сырой категорией FPV или DIG, "
-            + "частотой и дополнительным числовым полем. DIG в приложении "
-            + "помечено «DJI?», но универсальное соответствие не подтверждено.\n"
+            + "частотой и дополнительным числовым полем. DIG теперь отображается "
+            + "как цифровой сигнал, не как доказанный DJI.\n"
             + "Уровни 5–12 сверялись с журналами и фотографиями; "
             + "остальные уровни и последние две цифры числа требуют проверки.\n"
             + "Детектор может удерживать частоты на LCD дольше, чем телефон "
@@ -93,7 +93,9 @@ public final class ZovAboutActivity extends Activity {
             + "Wi-Fi детектора используется для обновлений; поток "
             + "обнаружений через Wi-Fi не подтверждён.\n"
             + "Резервный скан PendingIntent не обещает мгновенных тревог "
-            + "после завершения фонового сервиса.", 14, false));
+            + "после завершения фонового сервиса.\n"
+            + "USB не используется. Последние 250 событий сохраняются только на "
+            + "телефоне, сырые BLE-пакеты — временно в памяти приложения.", 14, false));
         link(root, "ОФИЦИАЛЬНЫЕ ПРОШИВКИ И ДОКУМЕНТАЦИЯ",
             "https://asellabs.com/download.html");
         link(root, "РУКОВОДСТВО H231b (PDF)",

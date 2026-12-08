@@ -65,14 +65,14 @@ public final class BlePacketParser {
                                 String extra = parts[2];
                                 // Observed: 827 -> 8, 1047 -> 10, 1166 -> 11,
                                 // 1267 -> 12. Last two digits are not the level.
-                                // Values 13..31 are not yet observed on the ZOV.
+                                // Values 13..31 are not yet verified against the LCD; retain raw extra.
                                 int level = -1;
                                 if (extra.length() == 3 || extra.length() == 4) {
                                     int value = Integer.parseInt(extra) / 100;
                                     if (value >= 0 && value <= 31) level = value;
                                 }
                                 return new Packet(status, msg, parts[0],
-                                    isDig ? "DJI" : "FPV", frequency, extra, level,
+                                    isDig ? "DIG" : "FPV", frequency, extra, level,
                                     false, true);
                             }
                         } catch (NumberFormatException ignored) {

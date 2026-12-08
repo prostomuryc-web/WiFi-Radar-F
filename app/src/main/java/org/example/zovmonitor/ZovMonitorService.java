@@ -66,7 +66,7 @@ public class ZovMonitorService extends Service {
     private static final String ALERT_CHANNEL = "zov_monitor_alert_04";
     private static final int SERVICE_NOTIFICATION_ID = 114;
     private static final int MAX_LOG = 5000;
-    private static final int MAX_EVENTS = 75;
+    private static final int MAX_EVENTS = 75; // in-memory subset; 250 events persist on device
     public static final long FRESH_MS = 30000L;
 
     private static volatile ZovMonitorService instance;
@@ -245,6 +245,10 @@ public class ZovMonitorService extends Service {
         alertThreshold = clampThreshold(getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getInt(PREF_THRESHOLD, DEFAULT_THRESHOLD));
         instance = this;
+        for (String saved : PersistentEventLog.read(this)) {
+            if (events.size() >= MAX_EVENTS) break;
+            events.addLast(saved);
+        }
         vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
         createChannels();
         try { tone = new ToneGenerator(AudioManager.STREAM_ALARM, 95); }
@@ -485,7 +489,7 @@ public class ZovMonitorService extends Service {
                 detections.remove(oldest);
             }
         }
-        boolean categoryEnabled = "FPV".equals(packet.displayKind)
+        boolean categoryEnabled = "FPV".equals(packet.rawKind)
                 ? fpvAlerts : djiAlerts;
         // Track the tentative ZOV level (not the phone's Bluetooth RSSI) in a
         // separate episode for each kind+frequency. Do not speak on every packet.
@@ -504,18 +508,21 @@ public class ZovMonitorService extends Service {
                 (packet.tentativeLevel >= 0 ?
                     "  · предп. уровень " + packet.tentativeLevel + "/31" : "");
             events.addFirst(event);
+            PersistentEventLog.add(this, event);
             while (events.size() > MAX_EVENTS) events.removeLast();
         }
 
         if (decision != SignalEscalation.Decision.NONE) {
             boolean high = decision == SignalEscalation.Decision.HIGH;
             if (decision != SignalEscalation.Decision.FIRST || !newEvent) {
-                String note = high ? "ВЫСОКИЙ УРОВЕНЬ" :
+                String note = high ? "ПОВЫШЕННЫЙ УРОВЕНЬ (ПРЕДП.)" :
                     decision == SignalEscalation.Decision.RISING
                         ? "сигнал усилился" : "достигнут порог";
-                events.addFirst(stamp + "  " + packet.displayKind + "  " +
+                String warningEvent = stamp + "  " + packet.displayKind + "  " +
                     packet.frequencyMhz + " МГц · " + note +
-                    " · уровень " + packet.tentativeLevel);
+                    " · уровень≈" + packet.tentativeLevel;
+                events.addFirst(warningEvent);
+                PersistentEventLog.add(this, warningEvent);
             }
             while (events.size() > MAX_EVENTS) events.removeLast();
 
@@ -595,14 +602,14 @@ public class ZovMonitorService extends Service {
                 != PackageManager.PERMISSION_GRANTED) return;
 
         boolean high = decision == SignalEscalation.Decision.HIGH;
-        String title = high ? "ZOV: высокий уровень " + packet.displayKind :
+        String title = high ? "ZOV: повышенный уровень (предп.) " + packet.displayKind :
                 decision == SignalEscalation.Decision.RISING
                   ? "ZOV: сигнал усилился — " + packet.displayKind
                   : "ZOV: возможное обнаружение " + packet.displayKind;
         String text = packet.frequencyMhz + " МГц" +
                 (packet.tentativeLevel >= 0
                     ? " · уровень " + packet.tentativeLevel + " (предп.)" : "") +
-                (high ? " · возможная опасность" : "");
+                (high ? " · порог 20, трактовка не подтверждена" : "");
         Notification alert = new Notification.Builder(this, ALERT_CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle(title)
@@ -671,8 +678,10 @@ public class ZovMonitorService extends Service {
             service.packetLines.addLast(stamp + " | LCD_MANUAL " + rawKind +
                     " " + mhz + " МГц level=" + level + " (entered by user)");
             while (service.packetLines.size() > MAX_LOG) service.packetLines.removeFirst();
-            service.events.addFirst(stamp + " | LCD: " + rawKind +
-                    " " + mhz + " МГц level=" + level);
+            String lcdEvent = stamp + " | LCD: " + rawKind +
+                    " " + mhz + " МГц level=" + level;
+            service.events.addFirst(lcdEvent);
+            PersistentEventLog.add(service, lcdEvent);
             while (service.events.size() > MAX_EVENTS) service.events.removeLast();
         }
         return true;
@@ -691,7 +700,7 @@ public class ZovMonitorService extends Service {
             out.append(BleSample.csvHeader()).append('\n');
             for (BleSample sample : records) out.append(sample.csvRow()).append('\n');
         } else if ("json".equals(format)) {
-            out.append("{\"app\":\"ZOV Monitor\",\"version\":\"1.3\",")
+            out.append("{\"app\":\"ZOV Monitor\",\"version\":\"1.4\",")
                .append("\"schema\":1,\"raw_kind_is_authoritative\":true,")
                .append("\"lcd_state_available\":false,\"records\":[\n");
             for (int i=0;i<records.size();i++) {
@@ -711,7 +720,7 @@ public class ZovMonitorService extends Service {
     private String getLogText() {
         synchronized (lock) {
             StringBuilder sb = new StringBuilder(
-                "ZOV Monitor v1.3. Experimental BLE data, not safety-critical.\n"
+                "ZOV Monitor v1.4. Experimental BLE data, not safety-critical.\n"
                 + "MAC: " + mac + "\n"
                 + "Packets received: " + packets + "\n"
                 + "Events: " + eventsCount + "\n"
@@ -725,6 +734,7 @@ public class ZovMonitorService extends Service {
 
     public static void clearData() {
         ZovMonitorService service = instance;
+        if (service != null) PersistentEventLog.clear(service);
         if (service != null) {
             synchronized (service.lock) {
                 service.detections.clear();
