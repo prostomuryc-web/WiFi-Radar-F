@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     private LinearLayout detectionContainer;
     private Button startBtn;
     private CheckBox audioCheck;
-    private CheckBox fpvCheck, djiCheck;
+    private CheckBox fpvCheck, djiCheck, liveOnlyCheck;
     private SeekBar thresholdSeek;
     private TextView thresholdText, thresholdCaution;
     private boolean isRendering;
@@ -103,7 +103,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         root.addView(text("ZOV Monitor", 27, INK, true));
-        TextView subtitle = text("H231 · Bluetooth v1.1", 14, BLUE, true);
+        TextView subtitle = text("H231 · Bluetooth v1.2", 14, BLUE, true);
         subtitle.setPadding(0, 0, 0, dp(10));
         root.addView(subtitle);
 
@@ -156,6 +156,23 @@ public class MainActivity extends Activity {
         TextView title = text("ОБНАРУЖЕНИЯ ПО BLE", 13, MUTED, true);
         title.setPadding(0, 0, 0, dp(7));
         root.addView(title);
+
+        liveOnlyCheck = new CheckBox(this);
+        liveOnlyCheck.setText("Только активные сигналы (последние 6 секунд)");
+        liveOnlyCheck.setChecked(getSharedPreferences(ZovMonitorService.PREFS, MODE_PRIVATE)
+            .getBoolean(ZovMonitorService.PREF_LIVE_ONLY, true));
+        liveOnlyCheck.setOnCheckedChangeListener((btn, enabled) -> {
+            getSharedPreferences(ZovMonitorService.PREFS, MODE_PRIVATE).edit()
+                .putBoolean(ZovMonitorService.PREF_LIVE_ONLY, enabled).apply();
+            ZovWidgetProvider.updateAll(this);
+            showSnapshot();
+        });
+        root.addView(liveOnlyCheck);
+        TextView liveNote = text("Это фильтр свежих BLE-пакетов, а не точная "
+            + "копия строк на дисплее ZOV. Старые сигналы остаются в журнале.",
+            12, MUTED, false);
+        liveNote.setPadding(0, 0, 0, dp(8));
+        root.addView(liveNote);
 
         detectionContainer = new LinearLayout(this);
         detectionContainer.setOrientation(LinearLayout.VERTICAL);
@@ -382,18 +399,25 @@ public class MainActivity extends Activity {
     /** Separate calibrated-display-range and unverified BLE value decoding. */
     private void renderDetectionCards(ZovMonitorService.Snapshot snapshot, long now) {
         detectionContainer.removeAllViews();
-        if (snapshot.detections.isEmpty()) {
-            TextView empty = text("Нет обнаружений в журнале", 15, MUTED, false);
+        boolean liveOnly = liveOnlyCheck != null && liveOnlyCheck.isChecked();
+        List<ZovMonitorService.Detection> visible = ActiveSignalFilter.select(
+            snapshot.detections, d -> d.lastElapsed, liveOnly,
+            snapshot.running && snapshot.scanning, now, 24);
+        if (visible.isEmpty()) {
+            TextView empty = text(liveOnly
+                ? "Нет активных BLE-сигналов за последние 6 секунд"
+                : "Нет обнаружений в журнале", 15, MUTED, false);
             empty.setBackground(background(Color.WHITE));
             empty.setPadding(dp(14), dp(16), dp(14), dp(16));
             detectionContainer.addView(empty);
             return;
         }
         int shown = 0;
-        for (ZovMonitorService.Detection detection : snapshot.detections) {
+        for (ZovMonitorService.Detection detection : visible) {
             if (shown++ >= 24) break;
             long secondsAgo = Math.max(0, (now - detection.lastElapsed) / 1000L);
-            boolean fresh = snapshot.running && secondsAgo <= 30;
+            boolean fresh = snapshot.running && snapshot.scanning
+                && ActiveSignalFilter.isRecent(now, detection.lastElapsed);
 
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -457,7 +481,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.setType("text/plain");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v11-" +
+        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v12-" +
             System.currentTimeMillis() + ".txt");
         startActivityForResult(intent, REQUEST_EXPORT);
     }

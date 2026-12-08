@@ -42,6 +42,11 @@ jobs:
           mkdir -p build/blequalitytest
           javac -encoding UTF-8 -d build/blequalitytest app/src/main/java/org/example/zovmonitor/BleLinkQuality.java tests/BleLinkQualitySelfTest.java
           java -cp build/blequalitytest BleLinkQualitySelfTest
+      - name: Test live BLE display filtering
+        run: |
+          mkdir -p build/activetest
+          javac -encoding UTF-8 -d build/activetest app/src/main/java/org/example/zovmonitor/ActiveSignalFilter.java tests/ActiveSignalFilterSelfTest.java
+          java -cp build/activetest ActiveSignalFilterSelfTest
       - name: Install Android SDK 35
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
@@ -55,6 +60,6 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: zov-monitor-v11-apk
+          name: zov-monitor-v12-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

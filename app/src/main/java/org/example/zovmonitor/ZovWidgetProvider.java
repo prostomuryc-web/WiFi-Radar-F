@@ -14,6 +14,7 @@ import android.widget.RemoteViews;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.List;
 
 /** Five latest ZOV frequency entries. Push-updated by the existing BLE service. */
 public final class ZovWidgetProvider extends AppWidgetProvider {
@@ -65,12 +66,17 @@ public final class ZovWidgetProvider extends AppWidgetProvider {
                     "Мониторинг остановлен · старые данные");
         }
 
+        boolean liveOnly = context.getSharedPreferences(ZovMonitorService.PREFS,
+                Context.MODE_PRIVATE).getBoolean(ZovMonitorService.PREF_LIVE_ONLY, true);
+        List<ZovMonitorService.Detection> shown = ActiveSignalFilter.select(
+                snap.detections, d -> d.lastElapsed, liveOnly,
+                snap.running && snap.scanning, now, ROW_IDS.length);
         int count = 0;
-        for (ZovMonitorService.Detection detection : snap.detections) {
+        for (ZovMonitorService.Detection detection : shown) {
             if (count == ROW_IDS.length) break;
             boolean fresh = snap.running && snap.scanning
                     && now >= detection.lastElapsed
-                    && now - detection.lastElapsed <= ZovMonitorService.FRESH_MS;
+                    && ActiveSignalFilter.isRecent(now, detection.lastElapsed);
             views.setViewVisibility(ROW_IDS[count], View.VISIBLE);
             views.setTextViewText(ROW_IDS[count], ZovWidgetText.line(
                     detection.displayKind, detection.frequencyMhz,
@@ -84,9 +90,11 @@ public final class ZovWidgetProvider extends AppWidgetProvider {
         views.setViewVisibility(R.id.zov_widget_no_data,
                 count == 0 ? View.VISIBLE : View.GONE);
         views.setTextViewText(R.id.zov_widget_no_data,
-                snap.running ? "Нет обнаружений в BLE" : "Запусти мониторинг ZOV");
+                liveOnly ? "Нет свежих сигналов за 6 секунд" :
+                    snap.running ? "Нет обнаружений в BLE" : "Запусти мониторинг ZOV");
         views.setTextViewText(R.id.zov_widget_footer,
-                "● недавно   ○ старые · уровни ZOV (прибл.)");
+                liveOnly ? "Только свежие BLE · не точная копия экрана ZOV" :
+                    "● свежие   ○ история · уровни ZOV (прибл.)");
         return views;
     }
 }

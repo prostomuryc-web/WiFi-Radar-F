@@ -57,6 +57,7 @@ public class ZovMonitorService extends Service {
     public static final String PREF_DJI = "alert_dji";
     public static final String PREF_FPV = "alert_fpv";
     public static final String PREF_THRESHOLD = "alert_threshold";
+    public static final String PREF_LIVE_ONLY = "display_only_recent_ble";
     // Existing alerts remain enabled unless user explicitly adjusts the slider.
     public static final int DEFAULT_THRESHOLD = 1;
     public static final String DEFAULT_MAC = "48:CA:43:BB:68:06";
