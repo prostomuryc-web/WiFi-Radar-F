@@ -52,7 +52,9 @@ public class MainActivity extends Activity {
     private LinearLayout detectionContainer;
     private Button startBtn;
     private CheckBox audioCheck;
-    private CheckBox fpvCheck, djiCheck, liveOnlyCheck;
+    private CheckBox fpvCheck, djiCheck, liveOnlyCheck, reserveCheck;
+    private TextView reserveInfo;
+    private String pendingExportFormat = "txt";
     private SeekBar thresholdSeek;
     private TextView thresholdText, thresholdCaution;
     private boolean isRendering;
@@ -103,7 +105,7 @@ public class MainActivity extends Activity {
         scroll.addView(root);
 
         root.addView(text("ZOV Monitor", 27, INK, true));
-        TextView subtitle = text("H231 · Bluetooth v1.2", 14, BLUE, true);
+        TextView subtitle = text("H231 · Bluetooth v1.3", 14, BLUE, true);
         subtitle.setPadding(0, 0, 0, dp(10));
         root.addView(subtitle);
 
@@ -178,6 +180,12 @@ public class MainActivity extends Activity {
         detectionContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(detectionContainer);
 
+        Button diagnosticButton = new Button(this);
+        diagnosticButton.setText("ДИАГНОСТИКА BLE И СРАВНЕНИЕ С ЭКРАНОМ ZOV");
+        diagnosticButton.setOnClickListener(v -> startActivity(
+            new Intent(this, ZovDiagnosticsActivity.class)));
+        root.addView(diagnosticButton);
+
         TextView settingsTitle = text("НАСТРОЙКА ОПОВЕЩЕНИЙ", 15, INK, true);
         settingsTitle.setPadding(0, dp(12), 0, dp(7));
         root.addView(settingsTitle);
@@ -233,6 +241,32 @@ public class MainActivity extends Activity {
         riseHint.setPadding(0, 0, 0, dp(7));
         root.addView(riseHint);
 
+        reserveCheck = new CheckBox(this);
+        reserveCheck.setText("Резервный приём BLE (эксперимент, расход батареи)");
+        reserveCheck.setChecked(getSharedPreferences(ZovMonitorService.PREFS, MODE_PRIVATE)
+            .getBoolean(ZovWakeScan.PREF_ENABLED, false));
+        reserveCheck.setOnCheckedChangeListener((btn, enabled) -> {
+            if (enabled && !ZovMonitorService.snapshot().running) {
+                Toast.makeText(this, "Сначала запусти мониторинг",
+                    Toast.LENGTH_LONG).show();
+                reserveCheck.setChecked(false);
+                return;
+            }
+            ZovWakeScan.setEnabled(this, enabled);
+            if (enabled && !getSharedPreferences(ZovMonitorService.PREFS, MODE_PRIVATE)
+                    .getBoolean(ZovWakeScan.PREF_ENABLED, false)) {
+                reserveCheck.setChecked(false);
+                Toast.makeText(this, "Резервный BLE-скан не запустился",
+                    Toast.LENGTH_LONG).show();
+            }
+            if (reserveInfo != null) reserveInfo.setText(ZovWakeScan.getStatus(this));
+        });
+        root.addView(reserveCheck);
+        reserveInfo = text("Резервное сканирование не заменяет фоновый сервис. "
+            + "Если Android остановит приложение, возможна запись последнего пакета, "
+            + "но голосовые тревоги не гарантируются.", 12, MUTED, false);
+        root.addView(reserveInfo);
+
         Button muteButton = new Button(this);
         muteButton.setText("ВЫКЛЮЧИТЬ ГОЛОС И ВИБРАЦИЮ");
         muteButton.setOnClickListener(v -> {
@@ -258,6 +292,11 @@ public class MainActivity extends Activity {
             startActivity(intent);
         });
         root.addView(settingsButton);
+        Button aboutButton = new Button(this);
+        aboutButton.setText("О ПРИБОРЕ, ПРОШИВКЕ И BLE-ПРОТОКОЛЕ");
+        aboutButton.setOnClickListener(v ->
+            startActivity(new Intent(this, ZovAboutActivity.class)));
+        root.addView(aboutButton);
 
         statsView = text("", 13, INK, false);
         statsView.setPadding(0, dp(12), 0, dp(12));
@@ -273,8 +312,16 @@ public class MainActivity extends Activity {
 
         Button exportBtn = new Button(this);
         exportBtn.setText("СОХРАНИТЬ ЖУРНАЛ TXT");
-        exportBtn.setOnClickListener(v -> exportLog());
+        exportBtn.setOnClickListener(v -> exportLog("txt"));
         root.addView(exportBtn);
+        Button csvBtn = new Button(this);
+        csvBtn.setText("СОХРАНИТЬ ЖУРНАЛ CSV (ТАБЛИЦА)");
+        csvBtn.setOnClickListener(v -> exportLog("csv"));
+        root.addView(csvBtn);
+        Button jsonBtn = new Button(this);
+        jsonBtn.setText("СОХРАНИТЬ ЖУРНАЛ JSON (ДИАГНОСТИКА)");
+        jsonBtn.setOnClickListener(v -> exportLog("json"));
+        root.addView(jsonBtn);
         Button clearBtn = new Button(this);
         clearBtn.setText("ОЧИСТИТЬ ЖУРНАЛ");
         clearBtn.setOnClickListener(v -> ZovMonitorService.clearData());
@@ -293,10 +340,10 @@ public class MainActivity extends Activity {
     private void updateThresholdUi(int value) {
         thresholdText.setText("Порог оповещения: от " + value + " из 31");
         thresholdCaution.setText(value > 12 ?
-            "Уровни 10–12 теперь распознаются. Показания 13–31 пока "
-              + "не проверены на самом ZOV." :
-            "Пакеты с уровнями 10, 11, 12 теперь распознаются по BLE. "
-              + "Это экспериментальная расшифровка.");
+            "Уровень 13–31 в BLE пока не подтверждён: предупреждение "
+              + "при таком пороге может не сработать." :
+            "Уровни 5–12 сверялись с журналами ZOV, но протокол "
+              + "полностью ещё не опубликован.");
     }
 
     private boolean bluetoothAllowed() {
@@ -349,6 +396,8 @@ public class MainActivity extends Activity {
     }
 
     private void stopMonitoring() {
+        ZovWakeScan.setEnabled(this, false); // explicit stop means stop BOTH scans
+        if (reserveCheck != null) reserveCheck.setChecked(false);
         Intent intent = new Intent(this, ZovMonitorService.class);
         stopService(intent);
         showSnapshot();
@@ -373,6 +422,9 @@ public class MainActivity extends Activity {
         bleLinkView.setTextColor(linkFresh ? Color.rgb(22, 111, 75) : MUTED);
         bleLinkBars.setProgress(linkFresh
             ? BleLinkQuality.bars(snapshot.bleRssiDbm) : 0);
+        if (reserveInfo != null) reserveInfo.setText(ZovWakeScan.getStatus(this) +
+            "\nРезервный скан только фиксирует BLE; голос может не работать после "
+            + "закрытия процесса.");
 
         renderDetectionCards(snapshot, now);
 
@@ -429,7 +481,7 @@ public class MainActivity extends Activity {
             cardParams.bottomMargin = dp(10);
             detectionContainer.addView(card, cardParams);
 
-            TextView label = text(detection.displayKind
+            TextView label = text(ProtocolInterpretation.kindLabel(detection.rawKind)
                 + "  ·  " + detection.frequencyMhz + " МГц", 21,
                 fresh ? RED : INK, true);
             card.addView(label);
@@ -462,27 +514,33 @@ public class MainActivity extends Activity {
 
             String timestamp = new SimpleDateFormat("HH:mm:ss", Locale.ROOT)
                 .format(new Date(detection.lastTime));
-            String status = fresh ? "Недавний пакет" : "Нет свежего пакета";
+            String status = ProtocolInterpretation.screenState(
+                snapshot.running && snapshot.scanning, fresh, true);
             TextView details = text(status + " · Последний: " + timestamp
                 + "\nBLE: " + detection.rawKind + " "
                 + detection.frequencyMhz + " " + detection.extra
                 + " · получено " + detection.packets + " пакетов"
-                + "\nШкала прибора 0–31; уровни 10–12 прочитаны из BLE, 13–31 не проверены.",
+                + "\nУровень: " + ProtocolInterpretation.levelEvidence(
+                    detection.tentativeLevel) + ". Не доказано, что строка есть на LCD.",
                 12, MUTED, false);
             card.addView(details);
         }
     }
 
-    private void exportLog() {
-        if (ZovMonitorService.logText().isEmpty()) {
+    private void exportLog(String format) {
+        String payload = "txt".equals(format)
+            ? ZovMonitorService.logText() : ZovMonitorService.structuredExport(format);
+        if (payload.isEmpty()) {
             Toast.makeText(this, "Журнал пока пуст", Toast.LENGTH_SHORT).show();
             return;
         }
+        pendingExportFormat = format;
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.setType("text/plain");
+        intent.setType("csv".equals(format) ? "text/csv" :
+            "json".equals(format) ? "application/json" : "text/plain");
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v12-" +
-            System.currentTimeMillis() + ".txt");
+        intent.putExtra(Intent.EXTRA_TITLE, "zov-ble-v13-" +
+            System.currentTimeMillis() + "." + format);
         startActivityForResult(intent, REQUEST_EXPORT);
     }
 
@@ -494,8 +552,12 @@ public class MainActivity extends Activity {
             try (OutputStream out = getContentResolver()
                     .openOutputStream(data.getData())) {
                 if (out == null) throw new IllegalStateException("Нет файла");
-                out.write(ZovMonitorService.logText().getBytes(StandardCharsets.UTF_8));
-                Toast.makeText(this, "TXT сохранён", Toast.LENGTH_LONG).show();
+                String payload = "txt".equals(pendingExportFormat)
+                    ? ZovMonitorService.logText()
+                    : ZovMonitorService.structuredExport(pendingExportFormat);
+                out.write(payload.getBytes(StandardCharsets.UTF_8));
+                Toast.makeText(this, "Журнал " + pendingExportFormat.toUpperCase(
+                    Locale.ROOT) + " сохранён", Toast.LENGTH_LONG).show();
             } catch (Exception error) {
                 Toast.makeText(this, "Не удалось сохранить: " +
                     error.getMessage(), Toast.LENGTH_LONG).show();

@@ -11,7 +11,7 @@
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
-    <application android:allowBackup="false" android:label="ZOV Monitor 1.2"
+    <application android:allowBackup="false" android:label="ZOV Monitor 1.3"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true">
@@ -22,6 +22,9 @@
         </activity>
         <service android:name=".ZovMonitorService" android:exported="false"
             android:foregroundServiceType="connectedDevice"/>
+        <activity android:name=".ZovDiagnosticsActivity" android:exported="false"/>
+        <activity android:name=".ZovAboutActivity" android:exported="false"/>
+        <receiver android:name=".ZovWakeReceiver" android:exported="false"/>
         <receiver android:name=".ZovWidgetProvider" android:exported="true"
             android:label="ZOV Monitor · 5 частот">
             <intent-filter>
