@@ -54,6 +54,11 @@ public class ZovMonitorService extends Service {
     public static final String PREFS = "zovmonitor-v04";
     public static final String PREF_MAC = "mac";
     public static final String PREF_SOUND = "sound";
+    public static final String PREF_DJI = "alert_dji";
+    public static final String PREF_FPV = "alert_fpv";
+    public static final String PREF_THRESHOLD = "alert_threshold";
+    // Existing alerts remain enabled unless user explicitly adjusts the slider.
+    public static final int DEFAULT_THRESHOLD = 1;
     public static final String DEFAULT_MAC = "48:CA:43:BB:68:06";
 
     private static final String MONITOR_CHANNEL = "zov_monitor_running_04";
@@ -135,6 +140,8 @@ public class ZovMonitorService extends Service {
         long lastElapsed;
         long lastTime;
         int packets;
+        boolean previouslyQualified;
+        long lastAlertElapsed;
         Detection freeze() {
             return new Detection(rawKind, displayKind, frequencyMhz, extra,
                     tentativeLevel, lastElapsed, lastTime, packets);
@@ -156,6 +163,9 @@ public class ZovMonitorService extends Service {
     private int alertId = 2000;
     private String latestLine = "Пакетов нет";
     private boolean soundEnabled;
+    private volatile boolean djiAlerts = true;
+    private volatile boolean fpvAlerts = true;
+    private volatile int alertThreshold = DEFAULT_THRESHOLD;
     private ToneGenerator tone;
     private Vibrator vibrator;
     private TextToSpeech tts;
@@ -195,6 +205,12 @@ public class ZovMonitorService extends Service {
                 .getString(PREF_MAC, DEFAULT_MAC);
         soundEnabled = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getBoolean(PREF_SOUND, false);
+        djiAlerts = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getBoolean(PREF_DJI, true);
+        fpvAlerts = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getBoolean(PREF_FPV, true);
+        alertThreshold = clampThreshold(getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getInt(PREF_THRESHOLD, DEFAULT_THRESHOLD));
         instance = this;
         vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
         createChannels();
@@ -243,6 +259,41 @@ public class ZovMonitorService extends Service {
         handler.removeCallbacks(maintenance);
         handler.postDelayed(maintenance, 10000);
         return START_STICKY;
+    }
+
+    private static int clampThreshold(int value) {
+        return Math.max(1, Math.min(31, value));
+    }
+
+    /** The two detector categories are user-selectable; packet recording is unaffected. */
+    public static void setTypeAlert(Context context, String kind, boolean enabled) {
+        String pref = "FPV".equals(kind) ? PREF_FPV : PREF_DJI;
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(pref, enabled).apply();
+        ZovMonitorService active = instance;
+        if (active != null) {
+            synchronized (active.lock) {
+                if ("FPV".equals(kind)) active.fpvAlerts = enabled;
+                else active.djiAlerts = enabled;
+                for (MutableDetection d : active.detections.values())
+                    d.previouslyQualified = false;
+            }
+        }
+    }
+
+    /** Changes notification eligibility without stopping/restarting the BLE scanner. */
+    public static void setThreshold(Context context, int threshold) {
+        int value = clampThreshold(threshold);
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(PREF_THRESHOLD, value).apply();
+        ZovMonitorService active = instance;
+        if (active != null) {
+            synchronized (active.lock) {
+                active.alertThreshold = value;
+                for (MutableDetection d : active.detections.values())
+                    d.previouslyQualified = false;
+            }
+        }
     }
 
     public static void setAudio(Context context, boolean enabled) {
@@ -374,6 +425,16 @@ public class ZovMonitorService extends Service {
                 detections.remove(oldest);
             }
         }
+        boolean categoryEnabled = "FPV".equals(packet.displayKind)
+                ? fpvAlerts : djiAlerts;
+        // Never substitute Bluetooth RSSI for a detector level. Unknown BLE level
+        // is not eligible. For now the known encoding only yields 0..9.
+        boolean qualifies = categoryEnabled && packet.tentativeLevel >= alertThreshold
+                && packet.tentativeLevel <= 31;
+        boolean rising = qualifies && !existing.previouslyQualified;
+        boolean cooldownExpired = existing.lastAlertElapsed == 0
+                || now - existing.lastAlertElapsed >= 12000L;
+        existing.previouslyQualified = qualifies;
         existing.extra = packet.extra;
         existing.tentativeLevel = packet.tentativeLevel;
         existing.lastElapsed = now;
@@ -387,7 +448,14 @@ public class ZovMonitorService extends Service {
                     "  · предп. уровень " + packet.tentativeLevel + "/31" : "");
             events.addFirst(event);
             while (events.size() > MAX_EVENTS) events.removeLast();
+        }
+        // Alert at threshold crossing or at a new episode; suppress packet repeats.
+        if (qualifies && ((newEvent && cooldownExpired) || (rising && cooldownExpired))) {
+            existing.lastAlertElapsed = now;
             showAlert(packet);
+            packetLines.addLast("ALERT level>=" + alertThreshold + "/31 | "
+                    + stamp + " | " + packet.text);
+            while (packetLines.size() > MAX_LOG) packetLines.removeFirst();
             if (soundEnabled) {
                 play("Внимание! Возможный сигнал " + packet.displayKind +
                     ". Частота " + packet.frequencyMhz + " мегагерц.");
@@ -422,7 +490,7 @@ public class ZovMonitorService extends Service {
         Intent stop = new Intent(this, ZovMonitorService.class).setAction(ACTION_STOP);
         PendingIntent stopIntent = PendingIntent.getService(this, 11, stop,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        String subtitle = status;
+        String subtitle = status + " · порог " + alertThreshold + "/31";
         return new Notification.Builder(this, MONITOR_CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle("ZOV Monitor · BLE")
@@ -498,7 +566,7 @@ public class ZovMonitorService extends Service {
     private String getLogText() {
         synchronized (lock) {
             StringBuilder sb = new StringBuilder(
-                "ZOV Monitor v0.5. Experimental BLE data, not safety-critical.\n"
+                "ZOV Monitor v0.6. Experimental BLE data, not safety-critical.\n"
                 + "MAC: " + mac + "\n"
                 + "Packets received: " + packets + "\n"
                 + "Events: " + eventsCount + "\n"
