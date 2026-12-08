@@ -18,4 +18,18 @@ public final class SpeechAlertFormatter {
         // Intentionally do NOT say "из 31", "по шкале 31" or distance.
         return message.toString();
     }
+
+    /** Re-announcement after a >=5-step increase on this exact frequency. */
+    public static String formatRising(String category, int mhz, int level) {
+        String kind = "FPV".equals(category) ? "FPV" :
+                "DJI".equals(category) ? "DJI" : "неизвестного типа";
+        return "Внимание! " + kind + ". Частота " + mhz +
+                " мегагерц. Сигнал усилился. Уровень сигнала " + level + ".";
+    }
+
+    /** Level 20 is a user-selected caution marker, NOT a proven threat metric. */
+    public static String formatHigh(String category, int mhz, int level) {
+        return format(category, mhz, level) +
+                " Высокий уровень сигнала. Возможная опасность.";
+    }
 }
